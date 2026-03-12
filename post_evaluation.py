@@ -46,7 +46,7 @@ def main(args):
     both = True
     raw = args.raw
     scene = args.scene
-    runnum = "_3" #args.runnum
+    runnum = "_l1" #args.runnum
     data_type = args.data_type
 
     pathresults = f"results/datasets_rawslam/{scene}/"+scene
@@ -284,7 +284,7 @@ if __name__ == "__main__":
                         help="Whether to use both modes (True/False)")
     parser.add_argument("--raw", type=lambda x: (str(x).lower() == 'true'), default=True,
                         help="Whether to use raw data (True/False)")
-    parser.add_argument("--scene", type=str, default="candles",
+    parser.add_argument("--scene", type=str, default="boxes",
                         help="Scene name (e.g., candles, boxes, cabin, etc.)")
     parser.add_argument("--runnum", type=str, default="short",
                         help="Run identifier or suffix")
