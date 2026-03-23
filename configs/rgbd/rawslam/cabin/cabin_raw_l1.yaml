@@ -1,7 +1,7 @@
 inherit_from: "configs/rgbd/rawslam/base_config.yaml"
 
 Dataset:
-  dataset_path: "datasets/rawslam/boxes"
+  dataset_path: "datasets/rawslam/cabin"
   raw: True
   Calibration:
     fx: 1380.4
