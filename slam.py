@@ -195,6 +195,7 @@ class SLAM:
                     self.background,
                     kf_indices=kf_indices,
                     iteration="after_opt",
+                    raw=self.raw,
                 )
                 metrics_table.add_data(
                     "After",
@@ -274,7 +275,7 @@ if __name__ == "__main__":
                 suffix += "_mlp"
             if config["pipeline_params"].get("use_reg", False):
                 suffix += "_reg"
-            save_dir_base = os.path.join(base_results_dir, f"{dataset_group}/{scene_name}{suffix}")
+            save_dir_base = os.path.join(base_results_dir, f"{dataset_group}/{scene_name}/{scene_name}{suffix}")
 
             save_dir = save_dir_base
             version = 2
