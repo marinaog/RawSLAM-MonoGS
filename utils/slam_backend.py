@@ -63,6 +63,9 @@ class BackEnd(mp.Process):
             if "single_thread" in self.config["Dataset"]
             else False
         )
+        self.alpha_threshold = (
+            1.0 / 65535.0 if self.config["Dataset"].get("raw") else 1.0 / 255.0
+        )
 
     def add_next_kf(self, frame_idx, viewpoint, init=False, scale=2.0, depth_map=None):
         self.gaussians.extend_from_pcd_seq(
@@ -87,7 +90,7 @@ class BackEnd(mp.Process):
         for mapping_iteration in range(self.init_itr_num):
             self.iteration_count += 1
             render_pkg = render(
-                viewpoint, self.gaussians, self.pipeline_params, self.background
+                viewpoint, self.gaussians, self.pipeline_params, self.background, alpha_threshold=self.alpha_threshold
             )
             (
                 image,
@@ -187,7 +190,8 @@ class BackEnd(mp.Process):
                 viewpoint = viewpoint_stack[cam_idx]
                 keyframes_opt.append(viewpoint)
                 render_pkg = render(
-                    viewpoint, self.gaussians, self.pipeline_params, self.background
+                    viewpoint, self.gaussians, self.pipeline_params, self.background,
+                    alpha_threshold=self.alpha_threshold
                 )
                 (
                     image,
@@ -218,7 +222,8 @@ class BackEnd(mp.Process):
             for cam_idx in torch.randperm(len(random_viewpoint_stack))[:2]:
                 viewpoint = random_viewpoint_stack[cam_idx]
                 render_pkg = render(
-                    viewpoint, self.gaussians, self.pipeline_params, self.background
+                    viewpoint, self.gaussians, self.pipeline_params, self.background,
+                    alpha_threshold=self.alpha_threshold
                 )
                 (
                     image,
@@ -381,7 +386,8 @@ class BackEnd(mp.Process):
             )
             viewpoint_cam = self.viewpoints[viewpoint_cam_idx]
             render_pkg = render(
-                viewpoint_cam, self.gaussians, self.pipeline_params, self.background
+                viewpoint_cam, self.gaussians, self.pipeline_params, self.background,
+                alpha_threshold=self.alpha_threshold
             )
             image, visibility_filter, radii = (
                 render_pkg["render"],

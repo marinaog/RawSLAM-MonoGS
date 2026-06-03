@@ -141,6 +141,7 @@ def eval_rendering(
     (save_dir / "renders/gt" / iteration).mkdir(parents=True, exist_ok=True)
 
     print('Saving renders in:', save_dir)
+    alpha_threshold = 1.0 / 65535.0 if raw else 1.0 / 255.0
     if raw:
         psnr_array_raw = []
         (save_dir / "renders/renders_raw" / iteration).mkdir(parents=True, exist_ok=True)
@@ -161,7 +162,7 @@ def eval_rendering(
         gt_image, _, _ = dataset[idx]
         mask = gt_image > 0
 
-        rendering = render(frame, gaussians, pipe, background)["render"]
+        rendering = render(frame, gaussians, pipe, background, alpha_threshold=alpha_threshold)["render"]
         image = torch.clamp(rendering, 0.0, 1.0)
 
         if raw:

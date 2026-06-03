@@ -173,6 +173,7 @@ class ParamsGUI:
         q_main2vis=None,
         q_vis2main=None,
         use_mlp=False,
+        alpha_threshold=1.0/255.0,
     ):
         self.pipe = pipe
         self.background = background
@@ -180,3 +181,4 @@ class ParamsGUI:
         self.q_main2vis = q_main2vis
         self.q_vis2main = q_vis2main
         self.use_mlp = use_mlp
+        self.alpha_threshold = alpha_threshold

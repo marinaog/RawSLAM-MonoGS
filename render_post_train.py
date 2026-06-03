@@ -74,6 +74,7 @@ def main():
         with open(os.path.join(path, "plot/trj_final.json"), 'r') as f:
             traj_data = json.load(f)
 
+        alpha_threshold = 1.0 / 65535.0 if is_raw else 1.0 / 255.0
         print(f"Rendering: {cfg_name}")
         for fid in tqdm(kf_to_save):
             idx = traj_data['trj_id'].index(fid)
@@ -99,9 +100,9 @@ def main():
                     f_i = (b_i, f_i)
                     colors_to_pass = gaussians.color_mlp(f_i, v)
 
-                out = render(cam, gaussians, munchify(config["pipeline_params"]), background, colors_precomp=colors_to_pass)
+                out = render(cam, gaussians, munchify(config["pipeline_params"]), background, colors_precomp=colors_to_pass, alpha_threshold=alpha_threshold)
             else:
-                out = render(cam, gaussians, munchify(config["pipeline_params"]), background)
+                out = render(cam, gaussians, munchify(config["pipeline_params"]), background, alpha_threshold=alpha_threshold)
 
             rendering = out["render"]
             image = torch.clamp(rendering, 0.0, 1.0)

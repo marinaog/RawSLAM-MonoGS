@@ -56,6 +56,9 @@ class FrontEnd(mp.Process):
         self.window_size = self.config["Training"]["window_size"]
         self.single_thread = self.config["Training"]["single_thread"]
         self.use_gt_poses = self.config["Training"].get("use_gt_poses", False)
+        self.alpha_threshold = (
+            1.0 / 65535.0 if self.config["Dataset"].get("raw") else 1.0 / 255.0
+        )
 
     def add_new_keyframe(self, cur_frame_idx, depth=None, opacity=None, init=False):
         rgb_boundary_threshold = self.config["Training"]["rgb_boundary_threshold"]
@@ -135,7 +138,8 @@ class FrontEnd(mp.Process):
             ])
             for _ in range(20):
                 render_pkg = render(
-                    viewpoint, self.gaussians, self.pipeline_params, self.background
+                    viewpoint, self.gaussians, self.pipeline_params, self.background,
+                    alpha_threshold=self.alpha_threshold
                 )
                 image, depth, opacity = render_pkg["render"], render_pkg["depth"], render_pkg["opacity"]
                 exposure_optimizer.zero_grad()
@@ -182,7 +186,8 @@ class FrontEnd(mp.Process):
         for tracking_itr in range(self.tracking_itr_num):
             torch.cuda.empty_cache()
             render_pkg = render(
-                viewpoint, self.gaussians, self.pipeline_params, self.background
+                viewpoint, self.gaussians, self.pipeline_params, self.background,
+                alpha_threshold=self.alpha_threshold
             )
             image, depth, opacity = (
                 render_pkg["render"],

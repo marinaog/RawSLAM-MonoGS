@@ -49,9 +49,11 @@ class SLAM:
         self.eval_rendering = self.config["Results"]["eval_rendering"]
 
         self.raw = False
+        self.alpha_threshold = 1.0 / 255.0
         loss_type = 'l1'
         if 'raw' in self.config['Dataset'].keys() and self.config['Dataset']['raw']:
             self.raw = True
+            self.alpha_threshold = 1.0 / 65535.0
             if 'Training' in config.keys() and config['Training'].get('loss'):
                 loss_type = config['Training']['loss']
             print(f"Using 16 bits raw data, a {loss_type} loss and alpha = {config['Training']['alpha']}")
@@ -108,6 +110,7 @@ class SLAM:
             q_main2vis=q_main2vis,
             q_vis2main=q_vis2main,
             use_mlp=self.use_mlp,
+            alpha_threshold=self.alpha_threshold,
         )
 
         backend_process = mp.Process(target=self.backend.run)

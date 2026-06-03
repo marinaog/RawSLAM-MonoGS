@@ -172,6 +172,7 @@ def eval_rendering(
     #(save_dir / "gt").mkdir(parents=True, exist_ok=True)
 
     print('Saving it ', save_dir)
+    alpha_threshold = 1.0 / 65535.0 if raw else 1.0 / 255.0
     if raw:
         psnr_array_raw = []
        # (save_dir / "renders/renders_raw").mkdir(parents=True, exist_ok=True)
@@ -190,7 +191,7 @@ def eval_rendering(
         gt_image, _, _ = dataset[idx]
         mask = gt_image > 0
 
-        render_pkg = render(frame, gaussians, pipe, background)
+        render_pkg = render(frame, gaussians, pipe, background, alpha_threshold=alpha_threshold)
         depth = render_pkg["depth"]
         gt_depth = torch.from_numpy(frame.depth).to(depth.device)
         # H-3: Mask out invalid GT depth pixels (value == 0 means no measurement).
@@ -292,6 +293,7 @@ def eval_rendering_both(
     (save_dir / "gt").mkdir(parents=True, exist_ok=True)
 
     print('Saving it ', save_dir)
+    alpha_threshold = 1.0 / 65535.0 if raw else 1.0 / 255.0
     if raw:
         psnr_array_raw = []
         (save_dir / "renders/renders_raw").mkdir(parents=True, exist_ok=True)
@@ -308,7 +310,7 @@ def eval_rendering_both(
         gt_image, _, _ = dataset[idx]
         mask = gt_image > 0
 
-        render_pkg = render(frame, gaussians, pipe, background)
+        render_pkg = render(frame, gaussians, pipe, background, alpha_threshold=alpha_threshold)
         depth = render_pkg["depth"]
         gt_depth = torch.from_numpy(frame.depth).to(depth.device)
         # H-3: Mask invalid GT depth pixels so unobserved regions don't inflate the metric.
