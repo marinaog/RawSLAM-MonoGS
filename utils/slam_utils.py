@@ -54,7 +54,11 @@ def depth_reg(depth, gt_image, huber_eps=0.1, mask=None):
 
 
 def get_loss_tracking(config, image, depth, opacity, viewpoint, initialization=False):
-    image_ab = (torch.exp(viewpoint.exposure_a)) * image + viewpoint.exposure_b
+    if config["Dataset"].get("raw"):
+        # Multiplicative-only exposure model for linear RAW data.
+        image_ab = torch.exp(viewpoint.exposure_a) * image
+    else:
+        image_ab = torch.exp(viewpoint.exposure_a) * image + viewpoint.exposure_b
     if config["Training"]["monocular"]:
         return get_loss_tracking_rgb(config, image_ab, depth, opacity, viewpoint)
     return get_loss_tracking_rgbd(config, image_ab, depth, opacity, viewpoint)
@@ -109,8 +113,11 @@ def get_loss_tracking_rgbd(
 def get_loss_mapping(config, image, depth, viewpoint, opacity, initialization=False):
     if initialization:
         image_ab = image
+    elif config["Dataset"].get("raw"):
+        # Multiplicative-only exposure model for linear RAW data.
+        image_ab = torch.exp(viewpoint.exposure_a) * image
     else:
-        image_ab = (torch.exp(viewpoint.exposure_a)) * image + viewpoint.exposure_b
+        image_ab = torch.exp(viewpoint.exposure_a) * image + viewpoint.exposure_b
     if config["Training"]["monocular"]:
         return get_loss_mapping_rgb(config, image_ab, depth, viewpoint)
     return get_loss_mapping_rgbd(config, image_ab, depth, viewpoint)

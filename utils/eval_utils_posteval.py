@@ -161,27 +161,30 @@ def eval_rendering(
 ):
     interval = 5
     saved_frame_idx = []
-    end_idx = len(frames) - 1 if iteration == "final" or "before_opt" else iteration
+    # H-1: "or 'before_opt'" was always truthy (non-empty string), making else unreachable.
+    end_idx = len(frames) - 1 if iteration in ("final", "before_opt") else iteration
     psnr_array, ssim_array, lpips_array = [], [], []
     depth_l1 = []
 
-    save_dir = Path(save_dir)
+    #save_dir = Path(save_dir)
 
-    (save_dir / "renders").mkdir(parents=True, exist_ok=True)
-    (save_dir / "gt").mkdir(parents=True, exist_ok=True)
+    #(save_dir / "renders").mkdir(parents=True, exist_ok=True)
+    #(save_dir / "gt").mkdir(parents=True, exist_ok=True)
 
     print('Saving it ', save_dir)
     if raw:
-        psnr_array_raw, ssim_array_raw = [], []
-        (save_dir / "renders/renders_raw").mkdir(parents=True, exist_ok=True)
-        (save_dir / "renders/gt_raw").mkdir(parents=True, exist_ok=True)
+        psnr_array_raw = []
+       # (save_dir / "renders/renders_raw").mkdir(parents=True, exist_ok=True)
+       # (save_dir / "renders/gt_raw").mkdir(parents=True, exist_ok=True)
 
     cal_lpips = LearnedPerceptualImagePatchSimilarity(
         net_type="alex", normalize=True
     ).to("cuda")
-    s = 0
-    print(f'Saving every {int(len(kf_indices)/5)} frames')
-    for idx in tqdm(kf_indices):
+    #s = 0
+    #print(f'Saving every {int(len(kf_indices)/5)} frames')
+    for idx in tqdm(range(0, end_idx, interval)):
+        if idx in kf_indices:
+            continue
         saved_frame_idx.append(idx)
         frame = frames[idx]
         gt_image, _, _ = dataset[idx]
@@ -190,7 +193,14 @@ def eval_rendering(
         render_pkg = render(frame, gaussians, pipe, background)
         depth = render_pkg["depth"]
         gt_depth = torch.from_numpy(frame.depth).to(depth.device)
-        dl1 = torch.abs(depth - gt_depth).mean()
+        # H-3: Mask out invalid GT depth pixels (value == 0 means no measurement).
+        # Without this mask, unobserved pixels (depth=0) inflate the metric with the
+        # full rendered depth value as error.
+        valid_depth_mask = gt_depth > 0.01
+        if valid_depth_mask.any():
+            dl1 = torch.abs(depth[valid_depth_mask] - gt_depth[valid_depth_mask]).mean()
+        else:
+            dl1 = torch.tensor(0.0)
         depth_l1.append(dl1.detach().cpu().float())
 
         rendering = render_pkg["render"]
@@ -202,20 +212,17 @@ def eval_rendering(
                 np.uint16
             )
 
-            # Compute PSNR in RAW space
+            # Compute PSNR in RAW (linear) space — valid metric for HDR reconstruction quality.
             psnr_raw_score = psnr((image[mask]).unsqueeze(0), (gt_image[mask]).unsqueeze(0))
             psnr_array_raw.append(psnr_raw_score.item())
-
-            # Compute SSIM in RAW space
-            ssim_raw_score = ssim((image).unsqueeze(0), (gt_image).unsqueeze(0))
-            ssim_array_raw.append(ssim_raw_score.item())
-
+            # H-4/L-2: ssim_raw removed — SSIM is calibrated for gamma-encoded images and
+            # produces perceptually meaningless numbers on linear HDR data.
 
             # Save RAW images
             gt_raw = cv2.cvtColor(gt, cv2.COLOR_RGB2BGR)
             pred_raw = cv2.cvtColor(pred, cv2.COLOR_RGB2BGR)
 
-            # Convert RAW to sRGB for normal evaluation
+            # Convert RAW to sRGB for perceptual evaluation (PSNR-sRGB, SSIM, LPIPS)
             gt = (raw2normal(gt.astype(np.uint16)) * 255).astype(np.uint8)
             pred = (raw2normal(pred.astype(np.uint16)) * 255).astype(np.uint8)
 
@@ -230,16 +237,6 @@ def eval_rendering(
             )
         gt = cv2.cvtColor(gt, cv2.COLOR_BGR2RGB)
         pred = cv2.cvtColor(pred, cv2.COLOR_BGR2RGB)
-        if s == int(len(kf_indices)/5):
-            f"Saving img {idx}"
-            s=0
-            if raw:
-                cv2.imwrite(str(save_dir / "renders/renders_raw" / f'{idx:05d}.png'), pred_raw)
-                cv2.imwrite(str(save_dir / "renders/gt_raw" / f'{idx:05d}.png'), gt_raw)
-
-            cv2.imwrite(str(save_dir / "renders" / f'{idx:05d}.png'), pred)
-            cv2.imwrite(str(save_dir / "gt" / f'{idx:05d}.png'), gt)
-        s+=1
 
         psnr_score = psnr((image[mask]).unsqueeze(0), (gt_image[mask]).unsqueeze(0))
         ssim_score = ssim((image).unsqueeze(0), (gt_image).unsqueeze(0))
@@ -255,12 +252,10 @@ def eval_rendering(
     output["mean_lpips"] = float(np.mean(lpips_array))
     output["depth_l1"] = float(np.mean(depth_l1))
 
-    # print("depth_l1",output["depth_l1"])
     if raw:
         output["mean_psnr_raw"] = float(np.mean(psnr_array_raw))
-        output["mean_ssim_raw"] = float(np.mean(ssim_array_raw))
         Log(
-            f'depth_l1: {output["depth_l1"]}, mean psnr_raw: {output["mean_psnr_raw"]}, ssim_raw: {output["mean_ssim_raw"]}, mean psnr: {output["mean_psnr"]}, ssim: {output["mean_ssim"]}, lpips: {output["mean_lpips"]}',
+            f'depth_l1: {output["depth_l1"]}, mean psnr_raw: {output["mean_psnr_raw"]}, mean psnr: {output["mean_psnr"]}, ssim: {output["mean_ssim"]}, lpips: {output["mean_lpips"]}',
             tag="Eval",
         )
     else:
@@ -269,15 +264,6 @@ def eval_rendering(
             tag="Eval",
         )
 
-
-    psnr_save_dir = os.path.join(save_dir, "psnr", str(iteration))
-    mkdir_p(psnr_save_dir)
-
-    json.dump(
-        output,
-        open(os.path.join(psnr_save_dir, "final_result.json"), "w", encoding="utf-8"),
-        indent=4,
-    )
     return output
 
 
@@ -295,7 +281,8 @@ def eval_rendering_both(
 ):
     interval = 5
     saved_frame_idx = []
-    end_idx = len(frames) - 1 if iteration == "final" or "before_opt" else iteration
+    # H-1: "or 'before_opt'" was always truthy (non-empty string), making else unreachable.
+    end_idx = len(frames) - 1 if iteration in ("final", "before_opt") else iteration
     psnr_array, ssim_array, lpips_array = [], [], []
     depth_l1 = []
 
@@ -306,7 +293,7 @@ def eval_rendering_both(
 
     print('Saving it ', save_dir)
     if raw:
-        psnr_array_raw, ssim_array_raw = [], []
+        psnr_array_raw = []
         (save_dir / "renders/renders_raw").mkdir(parents=True, exist_ok=True)
         (save_dir / "renders/gt_raw").mkdir(parents=True, exist_ok=True)
 
@@ -324,7 +311,12 @@ def eval_rendering_both(
         render_pkg = render(frame, gaussians, pipe, background)
         depth = render_pkg["depth"]
         gt_depth = torch.from_numpy(frame.depth).to(depth.device)
-        dl1 = torch.abs(depth - gt_depth).mean()
+        # H-3: Mask invalid GT depth pixels so unobserved regions don't inflate the metric.
+        valid_depth_mask = gt_depth > 0.01
+        if valid_depth_mask.any():
+            dl1 = torch.abs(depth[valid_depth_mask] - gt_depth[valid_depth_mask]).mean()
+        else:
+            dl1 = torch.tensor(0.0)
         depth_l1.append(dl1.detach().cpu().float())
 
         rendering = render_pkg["render"]
@@ -336,21 +328,16 @@ def eval_rendering_both(
                 np.uint16
             )
 
-
-            # Compute PSNR in RAW space
+            # Compute PSNR in RAW (linear) space.
             psnr_raw_score = psnr((image[mask]).unsqueeze(0), (gt_image[mask]).unsqueeze(0))
             psnr_array_raw.append(psnr_raw_score.item())
-
-            # Compute SSIM in RAW space
-            ssim_raw_score = ssim((image).unsqueeze(0), (gt_image).unsqueeze(0))
-            ssim_array_raw.append(ssim_raw_score.item())
-
+            # H-4/L-2: ssim_raw removed — not a valid perceptual metric on linear HDR data.
 
             # Save RAW images
             gt_raw = cv2.cvtColor(gt, cv2.COLOR_RGB2BGR)
             pred_raw = cv2.cvtColor(pred, cv2.COLOR_RGB2BGR)
 
-            # Convert RAW to sRGB for normal evaluation
+            # Convert RAW to sRGB for perceptual evaluation
             gt = (raw2normal(gt.astype(np.uint16)) * 255).astype(np.uint8)
             pred = (raw2normal(pred.astype(np.uint16)) * 255).astype(np.uint8)
 
@@ -366,7 +353,6 @@ def eval_rendering_both(
         gt = cv2.cvtColor(gt, cv2.COLOR_BGR2RGB)
         pred = cv2.cvtColor(pred, cv2.COLOR_BGR2RGB)
         if idx in kf_ind_to_save:
-            f"Saving img {idx}"
             if raw:
                 cv2.imwrite(str(save_dir / "renders/renders_raw" / f'{idx:05d}.png'), pred_raw)
                 cv2.imwrite(str(save_dir / "renders/gt_raw" / f'{idx:05d}.png'), gt_raw)
@@ -388,12 +374,10 @@ def eval_rendering_both(
     output["mean_lpips"] = float(np.mean(lpips_array))
     output["depth_l1"] = float(np.mean(depth_l1))
 
-    # print("depth_l1",output["depth_l1"])
     if raw:
         output["mean_psnr_raw"] = float(np.mean(psnr_array_raw))
-        output["mean_ssim_raw"] = float(np.mean(ssim_array_raw))
         Log(
-            f'depth_l1: {output["depth_l1"]}, mean psnr_raw: {output["mean_psnr_raw"]}, ssim_raw: {output["mean_ssim_raw"]}, mean psnr: {output["mean_psnr"]}, ssim: {output["mean_ssim"]}, lpips: {output["mean_lpips"]}',
+            f'depth_l1: {output["depth_l1"]}, mean psnr_raw: {output["mean_psnr_raw"]}, mean psnr: {output["mean_psnr"]}, ssim: {output["mean_ssim"]}, lpips: {output["mean_lpips"]}',
             tag="Eval",
         )
     else:

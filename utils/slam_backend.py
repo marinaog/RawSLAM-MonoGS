@@ -132,6 +132,14 @@ class BackEnd(mp.Process):
                 ):
                     self.gaussians.reset_opacity()
 
+                if self.config["Dataset"].get("raw") and getattr(self.gaussians, "use_mlp", False):
+                    torch.nn.utils.clip_grad_norm_(
+                        self.gaussians.color_mlp.parameters(), max_norm=1.0
+                    )
+                    torch.nn.utils.clip_grad_norm_(
+                        [self.gaussians._features_dc, self.gaussians._features_rest],
+                        max_norm=5.0,
+                    )
                 self.gaussians.optimizer.step()
                 self.gaussians.optimizer.zero_grad(set_to_none=True)
 
@@ -333,6 +341,14 @@ class BackEnd(mp.Process):
                     self.gaussians.reset_opacity_nonvisible(visibility_filter_acm)
                     gaussian_split = True
 
+                if self.config["Dataset"].get("raw") and getattr(self.gaussians, "use_mlp", False):
+                    torch.nn.utils.clip_grad_norm_(
+                        self.gaussians.color_mlp.parameters(), max_norm=1.0
+                    )
+                    torch.nn.utils.clip_grad_norm_(
+                        [self.gaussians._features_dc, self.gaussians._features_rest],
+                        max_norm=5.0,
+                    )
                 self.gaussians.optimizer.step()
                 self.gaussians.optimizer.zero_grad(set_to_none=True)
                 self.gaussians.update_learning_rate(self.iteration_count)
@@ -395,6 +411,14 @@ class BackEnd(mp.Process):
                     "refinement/iter": iteration
                 }
                 self.frontend_queue.put(["log_metrics", metrics])
+            if self.config["Dataset"].get("raw") and getattr(self.gaussians, "use_mlp", False):
+                torch.nn.utils.clip_grad_norm_(
+                    self.gaussians.color_mlp.parameters(), max_norm=1.0
+                )
+                torch.nn.utils.clip_grad_norm_(
+                    [self.gaussians._features_dc, self.gaussians._features_rest],
+                    max_norm=5.0,
+                )
             with torch.no_grad():
                 self.gaussians.max_radii2D[visibility_filter] = torch.max(
                     self.gaussians.max_radii2D[visibility_filter],

@@ -137,9 +137,13 @@ class GaussianModel:
         image_ab = (torch.exp(cam.exposure_a)) * cam.original_image + cam.exposure_b
         image_ab = torch.clamp(image_ab, 0.0, 1.0)
         if self.raw:
-            # For color bias initialization:
-            self.temp_raw_float_image = image_ab.detach().permute(1, 2, 0).contiguous().cpu().numpy()
-            # For gaussians seed:
+            # Use the unmodified original image for bias initialization, NOT the
+            # exposure-adjusted image_ab. The training loss applies exp(exposure_a)*render,
+            # so if the bias were initialized from exp(exposure_a)*original the loss would
+            # see exp(2*exposure_a)*original — a double-exposure error for any non-zero
+            # exposure_a encountered after the first keyframe.
+            self.temp_raw_float_image = cam.original_image.detach().permute(1, 2, 0).contiguous().cpu().numpy()
+            # For gaussians seed (Open3D RGBD requires uint8):
             image_ab = torch.clamp(image_ab * 255, 0, 255)
         else:
             image_ab *= 255
@@ -217,7 +221,7 @@ class GaussianModel:
         fused_point_cloud = torch.from_numpy(np.asarray(pcd.points)).float().cuda()
         colors_raw = torch.from_numpy(np.asarray(pcd.colors)).float().cuda()
         if self.use_mlp:
-            fused_color = torch.log(colors_raw + 1e-6)
+            fused_color = torch.log(colors_raw + 1e-6) # maybe adjust .clamp(min=0.01)
         else:
             fused_color = RGB2SH(colors_raw)
         features = (
@@ -551,7 +555,7 @@ class GaussianModel:
 
                 new_param = nn.Parameter(tensor.requires_grad_(True))
                 group["params"][0] = new_param
-                
+
                 if stored_state is not None:
                     # If 'step' is missing in the old state for some reason, add it
                     if "step" not in stored_state:
@@ -576,7 +580,7 @@ class GaussianModel:
             if group["name"] == "color_mlp":
                 optimizable_tensors[group["name"]] = group["params"][0]
                 continue
-        
+
             stored_state = self.optimizer.state.get(group["params"][0], None)
             if stored_state is not None:
                 stored_state["exp_avg"] = stored_state["exp_avg"][mask]

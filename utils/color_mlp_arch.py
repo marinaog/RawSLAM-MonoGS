@@ -3,6 +3,15 @@ from torch import nn
 
 from utils.registry import ARCH_REGISTRY
 
+# L-1: Explicit dispatch table instead of eval() on a config string.
+# eval() on user-supplied YAML values is an arbitrary code execution vector.
+_FINAL_ACT_MAP = {
+    "torch.exp": torch.exp,
+    "torch.sigmoid": torch.sigmoid,
+    "torch.relu": torch.relu,
+    "none": lambda x: x,
+}
+
 
 @ARCH_REGISTRY.register()
 class TinyColorMLP(nn.Module):
@@ -17,17 +26,24 @@ class TinyColorMLP(nn.Module):
         elif act == 'relu':
             self.act = nn.ReLU(inplace=True)
         else:
-            raise NotImplementedError
+            raise NotImplementedError(f"Unsupported activation: '{act}'. Choose 'relu' or 'leaky_relu'.")
         assert dir_feats == 3 or dir_feats == 9 or dir_feats == 19
         self.dir_feats = dir_feats
         feats = [in_feats+dir_feats] + mid_feats_list + [out_feats] # feats = [35] + [16, 16] + [3]
         self.linears = nn.ModuleList([nn.Linear(feats[i], feats[i+1]) for i in range(len(feats)-2)]) # First layer: nn.Linear(35, 16)
         self.linears.append(nn.Linear(feats[-2], feats[-1], bias=False)) # no bias for the last linear
-        self.final_act = eval(final_act)
+        # L-1: Safe dispatch instead of eval().
+        if final_act not in _FINAL_ACT_MAP:
+            raise ValueError(f"Unknown final_act '{final_act}'. Supported: {list(_FINAL_ACT_MAP)}")
+        self.final_act = _FINAL_ACT_MAP[final_act]
         if final_bias is not None:
             self.final_bias = nn.Parameter(torch.ones(1, out_feats) * final_bias)
         else:
-            self.final_bias = torch.zeros(1, out_feats)
+            # M-2: register_buffer so the zero tensor is moved to the correct device by
+            # .cuda() / .to() and is included in state_dict (as a non-trainable buffer).
+            # A plain torch.zeros() would stay on CPU and cause a device mismatch if the
+            # forward path ever uses it directly (i.e. when color_feats is not a tuple).
+            self.register_buffer('final_bias', torch.zeros(1, out_feats))
 
     def forward(self, color_feats, dirs, w_bias=True):
         if self.detach:

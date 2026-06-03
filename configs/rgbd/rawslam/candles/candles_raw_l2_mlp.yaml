@@ -25,9 +25,12 @@ Dataset:
 
 Training:
   loss: "rawnerf"
-  gaussian_th: 0.9
-  window_size: 8
-  # alpha: 0.8
+  # Dark scene: lower threshold retains valid dark-pixel content (base=0.01)
+  rgb_boundary_threshold: 0.003
+  # Mask sensor-saturated pixels (gt≈1.0) — unknown true radiance, false ceiling
+  saturation_threshold: 0.98
+  # Increase depth weight for transparent/reflective candle holders (base=0.9)
+  alpha: 0.85
 
 mlp_opt_params:
   feature_lr_mlp_bias: 1e-4
@@ -35,9 +38,12 @@ mlp_opt_params:
   color_mlp_opt:
     type: TinyColorMLP
     in_feats: 16
-    dir_feats: 3
-    act: relu
-    mid_feats_list: [16]
+    # 2nd-order spherical harmonics (9 dir feats) for glass/specular view-dependence
+    dir_feats: 9
+    # leaky_relu prevents dead neurons for dark (negative-biased) Gaussians
+    act: leaky_relu
+    # Two layers for sufficient capacity to model glass specular
+    mid_feats_list: [32, 16]
     out_feats: 3
     final_bias: ~
     final_act: torch.exp
@@ -51,6 +57,3 @@ mlp_opt_params:
 
 pipeline_params:
   use_mlp: True
-
-opt_params:
-  densification_interval: 100

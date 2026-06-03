@@ -233,8 +233,8 @@ class EuRoCParser:
             trans = data[pose_indices[i], 1:4]
             quat = data[pose_indices[i], 4:8]
             quat = quat[[1, 2, 3, 0]]
-            
-            
+
+
             T_w_i = trimesh.transformations.quaternion_matrix(np.roll(quat, 1))
             T_w_i[:3, 3] = trans
             T_w_c = np.dot(T_w_i, T_i_c0)
@@ -331,6 +331,16 @@ class MonocularDataset(BaseDataset):
 
         # image = np.array(Image.open(color_path))
         image = cv2.imread(color_path, cv2.IMREAD_UNCHANGED)
+        # M-3: Guard against silently loading an 8-bit file in RAW mode.
+        # If the sRGB/ folder is used by mistake (or the image was accidentally converted),
+        # the normalization /65535 would compress all values into [0, 1/255] ≈ 0.004,
+        # collapsing the entire dynamic range without any error message.
+        if self.raw and image.dtype != np.uint16:
+            raise RuntimeError(
+                f"RAW mode requires 16-bit (uint16) PNG images, but '{color_path}' "
+                f"loaded as {image.dtype}. Check that dataset_path points to the "
+                f"'raw_linear_sRGB/' subfolder, not 'sRGB/'."
+            )
         image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
         depth = None
@@ -514,7 +524,7 @@ class RawSLAMDataset(MonocularDataset):
     def __init__(self, args, path, config):
         super().__init__(args, path, config)
         dataset_path = config["Dataset"]["dataset_path"]
-        
+
         parser = RawSLAMParser(dataset_path, self.raw)
         self.num_imgs = parser.n_img
         self.color_paths = parser.color_paths
@@ -538,11 +548,11 @@ class RealsenseDataset(BaseDataset):
         super().__init__(args, path, config)
         self.pipeline = rs.pipeline()
         self.h, self.w = 720, 1280
-        
+
         self.depth_scale = 0
         if self.config["Dataset"]["sensor_type"] == "depth":
-            self.has_depth = True 
-        else: 
+            self.has_depth = True
+        else:
             self.has_depth = False
 
         self.rs_config = rs.config()
@@ -565,7 +575,7 @@ class RealsenseDataset(BaseDataset):
             self.profile.get_stream(rs.stream.color)
         )
         self.rgb_intrinsics = self.rgb_profile.get_intrinsics()
-        
+
         self.fx = self.rgb_intrinsics.fx
         self.fy = self.rgb_intrinsics.fy
         self.cx = self.rgb_intrinsics.ppx
@@ -591,8 +601,8 @@ class RealsenseDataset(BaseDataset):
                 self.profile.get_stream(rs.stream.depth)
             )
             self.depth_intrinsics = self.depth_profile.get_intrinsics()
-        
-        
+
+
 
 
     def __getitem__(self, idx):
