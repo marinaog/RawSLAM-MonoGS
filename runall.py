@@ -1,19 +1,19 @@
 import subprocess
 
 args_slam_srgb = [
-    "--config", "configs/rgbd/rawslam/cabin/cabin.yaml",
+    "--config", "configs/rgbd/rawslam/small_city/small_city.yaml",
     "--eval"]
 args_slam_raw_l1_mlp = [
-    "--config", "configs/rgbd/rawslam/cabin/cabin_raw_l1_mlp.yaml",
+    "--config", "configs/rgbd/rawslam/small_city/small_city_raw_l1_mlp.yaml",
     "--eval"]
 args_slam_raw_l1 = [
-    "--config", "configs/rgbd/rawslam/cabin/cabin_raw_l1.yaml",
+    "--config", "configs/rgbd/rawslam/small_city/small_city_raw_l1.yaml",
     "--eval"]
 
-args = ["--scene", "cabin"]
+args = ["--scene", "small_city"]
 script = "extract.py"
 print(f"Running {script}...")
-#subprocess.run(["python", script] + args, check=True)
+subprocess.run(["python", script] + args, check=True)
 print(f"Finished {script}.")
 print("")
 

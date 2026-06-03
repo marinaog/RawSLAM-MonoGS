@@ -44,8 +44,8 @@ def _get_model_root_from_ply(ply_path):
 def main(args):
     # Access arguments from args.<name>
     scene = args.scene
-    runnum_raw = "_2"
-    runnum_rgb = "_3"
+    runnum_raw = "_3"
+    runnum_rgb = "_2"
     data_type = args.data_type
 
     pathresults = f"results/datasets_rawslam/{scene}/"+scene
@@ -54,13 +54,13 @@ def main(args):
     ply_path_raw = pathresults + f"_raw_l1_mlp{runnum_raw}/point_cloud/final/point_cloud.ply"
     config_path_raw = f"configs/rgbd/rawslam/{scene}/{scene}_raw_l1_mlp.yaml"
     est_pose_path_raw = pathresults + f"_raw_l1_mlp{runnum_raw}/plot/trj_final.json"
-    save_dir_raw = f"results_posteval/BOTHrawslam_{scene}_raw_l1_mlp{runnum_raw}"
+    save_dir_raw = f"results_posteval/{scene}_raw_l1_mlp{runnum_raw}"
 
     # Paths sRGB
     ply_path_srgb = pathresults + f"_srgb_l1{runnum_rgb}/point_cloud/final/point_cloud.ply"
     config_path_srgb = f"configs/rgbd/rawslam/{scene}/{scene}.yaml"
     est_pose_path_srgb = pathresults + f"_srgb_l1{runnum_rgb}/plot/trj_final.json"
-    save_dir_srgb = f"results_posteval/BOTHrawslam{scene}_srgb_l1{runnum_rgb}"
+    save_dir_srgb = f"results_posteval/{scene}_srgb_l1{runnum_rgb}"
 
     # Load config and dataset RAW
     config_raw = load_config(config_path_raw)
