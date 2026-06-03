@@ -1,5 +1,6 @@
 inherit_from: "configs/rgbd/rawslam/base_config.yaml"
-
+Training:
+  use_gt_poses: True
 Dataset:
   dataset_path: "datasets/rawslam/candles"
   raw: False

@@ -25,6 +25,7 @@ def rasterize_gaussians(
     cov3Ds_precomp,
     raster_settings,
 ):
+    print('using hist-rasterization rasterize_gaussians')
     return _RasterizeGaussians.apply(
         means3D,
         means2D,
@@ -51,6 +52,7 @@ class _RasterizeGaussians(torch.autograd.Function):
         cov3Ds_precomp,
         raster_settings,
     ):
+        print('using hist-rasterization rasterizegaussians forward')
 
         # Restructure arguments the way that the C++ lib expects them
         args = (
@@ -86,6 +88,7 @@ class _RasterizeGaussians(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, grad_out_color, _, depth):
+        print('using hist-rasterization backward')
 
         # Restore necessary values from context
         num_rendered = ctx.num_rendered
@@ -147,6 +150,7 @@ class GaussianRasterizationSettings(NamedTuple):
 class GaussianRasterizer(nn.Module):
     def __init__(self, raster_settings):
         super().__init__()
+        print('using hist-rasterization GaussianRasterizer')
         self.raster_settings = raster_settings
 
     def CH32markVisible(self, positions):

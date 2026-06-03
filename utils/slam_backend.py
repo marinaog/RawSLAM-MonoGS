@@ -494,16 +494,18 @@ class BackEnd(mp.Process):
                     self.add_next_kf(cur_frame_idx, viewpoint, depth_map=depth_map)
 
                     opt_params = []
-                    frames_to_optimize = self.config["Training"]["pose_window"]
+                    use_gt_poses = self.config["Training"].get("use_gt_poses", False)
+                    frames_to_optimize = 0 if use_gt_poses else self.config["Training"]["pose_window"]
                     iter_per_kf = self.mapping_itr_num if self.single_thread else 10
                     if not self.initialized:
                         if (
                             len(self.current_window)
                             == self.config["Training"]["window_size"]
                         ):
-                            frames_to_optimize = (
-                                self.config["Training"]["window_size"] - 1
-                            )
+                            if not use_gt_poses:
+                                frames_to_optimize = (
+                                    self.config["Training"]["window_size"] - 1
+                                )
                             iter_per_kf = 50 if self.live_mode else 300
                             Log("Performing initial BA for initialization")
                         else:

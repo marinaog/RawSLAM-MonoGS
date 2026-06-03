@@ -270,7 +270,7 @@ class MonocularDataset(BaseDataset):
     def __init__(self, args, path, config):
         super().__init__(args, path, config)
         calibration = config["Dataset"]["Calibration"]
-        # Camera prameters
+        # Camera parameters at original calibration resolution
         self.fx = calibration["fx"]
         self.fy = calibration["fy"]
         self.cx = calibration["cx"]
@@ -282,18 +282,10 @@ class MonocularDataset(BaseDataset):
         self.K = np.array(
             [[self.fx, 0.0, self.cx], [0.0, self.fy, self.cy], [0.0, 0.0, 1.0]]
         )
-        if 'Resize' in config['Dataset'].keys():
-            self.resize = True
-            self.desired_width = config['Dataset']['Resize']['desired_width']
-            self.desired_height = config['Dataset']['Resize']['desired_height']
-        else:
-            self.resize = False
-            self.desired_width = calibration["width"]
-            self.desired_height = calibration["height"]
         self.raw = False
         if 'raw' in config['Dataset'].keys() and config['Dataset']['raw']:
             self.raw = True
-        # distortion parameters
+        # distortion parameters — must be computed at original resolution
         self.disorted = calibration["distorted"]
         self.dist_coeffs = np.array(
             [
@@ -312,6 +304,29 @@ class MonocularDataset(BaseDataset):
             (self.width, self.height),
             cv2.CV_32FC1,
         )
+        # Handle resize: scale intrinsics to the actual rendered resolution
+        # The undistortion map above must stay at original resolution (used on the raw image)
+        if 'Resize' in config['Dataset'].keys():
+            self.resize = True
+            self.desired_width = config['Dataset']['Resize']['desired_width']
+            self.desired_height = config['Dataset']['Resize']['desired_height']
+            scale_x = self.desired_width / self.width
+            scale_y = self.desired_height / self.height
+            self.fx = self.fx * scale_x
+            self.fy = self.fy * scale_y
+            self.cx = self.cx * scale_x
+            self.cy = self.cy * scale_y
+            self.width = self.desired_width
+            self.height = self.desired_height
+            self.fovx = focal2fov(self.fx, self.width)
+            self.fovy = focal2fov(self.fy, self.height)
+            self.K = np.array(
+                [[self.fx, 0.0, self.cx], [0.0, self.fy, self.cy], [0.0, 0.0, 1.0]]
+            )
+        else:
+            self.resize = False
+            self.desired_width = calibration["width"]
+            self.desired_height = calibration["height"]
         # depth parameters
         self.has_depth = True if "depth_scale" in calibration.keys() else False
         self.depth_scale = calibration["depth_scale"] if self.has_depth else None

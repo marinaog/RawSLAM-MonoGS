@@ -1,23 +1,19 @@
 import subprocess
 
-args_slam_srgb = [
-    "--config", "configs/rgbd/rawslam/small_city/small_city.yaml",
-    "--eval"]
-args_slam_raw_l1_mlp = [
-    "--config", "configs/rgbd/rawslam/small_city/small_city_raw_l1_mlp.yaml",
-    "--eval"]
-args_slam_raw_l1 = [
-    "--config", "configs/rgbd/rawslam/small_city/small_city_raw_l1.yaml",
-    "--eval"]
+num_runs = 3
+args = []
+for run_num in range(num_runs):
+    for scene in ["boxes", "cabin", "christmas", "coffee", "nerdy_robot", "small_city"]:
+    args_slam_raw_l1_mlp = [
+        "--config", f"configs/rgbd/rawslam/{scene}/{scene}_raw_l1_mlp.yaml",
+        "--eval", "|&", "tee", f"prints/{scene}_raw_l1_mlp_{run_num}"]
+    args_slam_raw_l2_mlp = [
+        "--config", f"configs/rgbd/rawslam/{scene}/{scene}_raw_l2_mlp.yaml",
+        "--eval", "|&", "tee", f"prints/{scene}_raw_l2_mlp_{run_num}"]
+    args.append(args_slam_raw_l1_mlp)
+    args.append(args_slam_raw_l2_mlp)
 
-args = ["--scene", "small_city"]
-script = "extract.py"
-print(f"Running {script}...")
-subprocess.run(["python", script] + args, check=True)
-print(f"Finished {script}.")
-print("")
 
-args = [args_slam_raw_l1, args_slam_raw_l1, args_slam_raw_l1]
 
 script = "slam.py"
 for arg in args:

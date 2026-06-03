@@ -25,12 +25,11 @@ Dataset:
 
 Training:
   loss: "rawnerf"
-  # Dark scene: lower threshold retains valid dark-pixel content (base=0.01)
-  rgb_boundary_threshold: 0.003
-  # Mask sensor-saturated pixels (gt≈1.0) — unknown true radiance, false ceiling
-  saturation_threshold: 0.98
-  # Increase depth weight for transparent/reflective candle holders (base=0.9)
-  alpha: 0.85
+  gaussian_th: 0.9
+  window_size: 8
+  use_gt_poses: True
+  # alpha: 0.8
+
 
 mlp_opt_params:
   feature_lr_mlp_bias: 1e-4

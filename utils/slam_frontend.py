@@ -55,6 +55,7 @@ class FrontEnd(mp.Process):
         self.kf_interval = self.config["Training"]["kf_interval"]
         self.window_size = self.config["Training"]["window_size"]
         self.single_thread = self.config["Training"]["single_thread"]
+        self.use_gt_poses = self.config["Training"].get("use_gt_poses", False)
 
     def add_new_keyframe(self, cur_frame_idx, depth=None, opacity=None, init=False):
         rgb_boundary_threshold = self.config["Training"]["rgb_boundary_threshold"]
@@ -125,6 +126,25 @@ class FrontEnd(mp.Process):
         self.reset = False
 
     def tracking(self, cur_frame_idx, viewpoint):
+        if self.use_gt_poses:
+            viewpoint.update_RT(viewpoint.R_gt, viewpoint.T_gt)
+            # Fit only the exposure parameters (pose is fixed to GT)
+            exposure_optimizer = torch.optim.Adam([
+                {"params": [viewpoint.exposure_a], "lr": 0.01},
+                {"params": [viewpoint.exposure_b], "lr": 0.01},
+            ])
+            for _ in range(20):
+                render_pkg = render(
+                    viewpoint, self.gaussians, self.pipeline_params, self.background
+                )
+                image, depth, opacity = render_pkg["render"], render_pkg["depth"], render_pkg["opacity"]
+                exposure_optimizer.zero_grad()
+                loss_tracking = get_loss_tracking(self.config, image, depth, opacity, viewpoint)
+                loss_tracking.backward()
+                exposure_optimizer.step()
+            self.median_depth = get_median_depth(depth, opacity)
+            return render_pkg
+
         prev = self.cameras[cur_frame_idx - self.use_every_n_frames]
         viewpoint.update_RT(prev.R, prev.T)
 
@@ -160,7 +180,7 @@ class FrontEnd(mp.Process):
 
         pose_optimizer = torch.optim.Adam(opt_params)
         for tracking_itr in range(self.tracking_itr_num):
-            torch.cuda.empty_cache() 
+            torch.cuda.empty_cache()
             render_pkg = render(
                 viewpoint, self.gaussians, self.pipeline_params, self.background
             )

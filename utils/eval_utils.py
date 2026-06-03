@@ -132,7 +132,7 @@ def eval_rendering(
 ):
     interval = 5
     saved_frame_idx = []
-    end_idx = len(frames) - 1 if iteration in ("final", "before_opt") else iteration
+    end_idx = len(frames) - 1 if iteration in ("final", "before_opt", "after_opt") else iteration
     psnr_array, ssim_array, lpips_array = [], [], []
 
     save_dir = Path(save_dir)

@@ -45,3 +45,7 @@ mlp_opt_params:
 
 pipeline_params:
   use_mlp: True
+
+
+Training:
+  use_gt_poses: True
