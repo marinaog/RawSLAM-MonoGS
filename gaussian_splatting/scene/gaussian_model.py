@@ -38,7 +38,7 @@ from gaussian_splatting.utils.graphics_utils import getProjectionMatrix2
 @ARCH_REGISTRY.register()
 
 class GaussianModel:
-    def __init__(self, sh_degree: int, config=None, dataset=None, raw=False, use_mlp=False):
+    def __init__(self, sh_degree: int, config=None, dataset=None, raw=False, use_mlp=False, use_logexp=False):
         self.active_sh_degree = 0
         self.max_sh_degree = sh_degree
 
@@ -75,6 +75,7 @@ class GaussianModel:
         self.isotropic = False
         self.raw = raw
         self.use_mlp = use_mlp
+        self.use_logexp = use_logexp
 
         # Init of MLP stuff
         if use_mlp:
@@ -220,8 +221,8 @@ class GaussianModel:
 
         fused_point_cloud = torch.from_numpy(np.asarray(pcd.points)).float().cuda()
         colors_raw = torch.from_numpy(np.asarray(pcd.colors)).float().cuda()
-        if self.use_mlp:
-            fused_color = torch.log(colors_raw + 1e-6) # maybe adjust .clamp(min=0.01)
+        if self.use_mlp or self.use_logexp:
+            fused_color = torch.log(colors_raw.clamp(min=1e-6))
         else:
             fused_color = RGB2SH(colors_raw)
         features = (
@@ -330,34 +331,17 @@ class GaussianModel:
         ]
 
         if self.use_mlp:
-            # 0. Store initial values for the scheduler
             mlp_lr = float(self.config["mlp_opt_params"]["optim_color_mlp"]["lr"])
             feat_lr = float(self.config["mlp_opt_params"]["feature_lr_mlp_feat"])
             bias_lr = float(self.config["mlp_opt_params"]["feature_lr_mlp_bias"])
-
-            # 1. The Global MLP weights (F_theta)
-            l.append({
-                "params": list(self.color_mlp.parameters()),
-                "lr": mlp_lr,
-                "lr_init": mlp_lr, # Stored for scheduler
-                "name": "color_mlp"
-            })
-            # 2. Per-Gaussian Color Biases (b_i)
-            l.append({
-                "params": [self._features_dc], #_color_features
-                "lr": bias_lr,
-                "lr_init": bias_lr, # Stored for scheduler
-                "name": "f_dc"
-            })
-            # 3. Per-Gaussian Color Features (f_i)
-            l.append({
-                "params": [self._features_rest], #_color_biases
-                "lr": feat_lr,
-                "lr_init": feat_lr, # Stored for scheduler
-                "name": "f_rest"
-            })
+            l.append({"params": list(self.color_mlp.parameters()), "lr": mlp_lr, "lr_init": mlp_lr, "name": "color_mlp"})
+            l.append({"params": [self._features_dc], "lr": bias_lr, "lr_init": bias_lr, "name": "f_dc"})
+            l.append({"params": [self._features_rest], "lr": feat_lr, "lr_init": feat_lr, "name": "f_rest"})
+        elif self.use_logexp:
+            # Only the per-Gaussian log-color bias; no features_rest, no shared network
+            l.append({"params": [self._features_dc], "lr": training_args.feature_lr, "name": "f_dc"})
         else:
-            # Standard SH features if not using MLP
+            # Standard SH
             l.append({"params": [self._features_dc], "lr": training_args.feature_lr, "name": "f_dc"})
             l.append({"params": [self._features_rest], "lr": training_args.feature_lr / 20.0, "name": "f_rest"})
 

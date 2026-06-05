@@ -41,13 +41,12 @@ def _get_model_root_from_ply(ply_path):
     # .../<run_dir>/point_cloud/final/point_cloud.ply -> .../<run_dir>
     return os.path.dirname(os.path.dirname(os.path.dirname(ply_path)))
 
-def analyze_name(name, mlp=False):
-    if mlp:
-        scene, ros, _, _ = name.split("_")
-        raw = True
-    else:
-        scene, ros, _ = name.split("_")
-        raw = ros =="raw"
+_KNOWN_SUFFIXES = {"l1", "l2", "mlp", "logexp"}
+
+def analyze_name(name):
+    parts = name.split("_")
+    scene = parts[0]
+    raw = "raw" in parts
     return scene, raw
 
 def save_rendering_result_txt(rendering_result, save_dir):
@@ -61,21 +60,13 @@ def main(args):
     # Access arguments from args.<name>
     name = args.scene
     name_split = name.split("_")
-    if name_split[-1] == "l1" or name_split[-1] == "l2":
-        scene, raw = analyze_name(name)
-        run_num = 1
+    if name_split[-1] in _KNOWN_SUFFIXES:
         shorter_name = name
-    elif name_split[-1] == "mlp":
-        scene, raw = analyze_name(name, mlp=True)
         run_num = 1
-        shorter_name = name
     else:
         run_num = name_split[-1]
-        shorter_name = "_".join(name.split("_")[:-1])
-        if "mlp" == name_split[-2]:
-            scene, raw = analyze_name(shorter_name, mlp=True)
-        else:
-            scene, raw = analyze_name(shorter_name)
+        shorter_name = "_".join(name_split[:-1])
+    scene, raw = analyze_name(shorter_name)
     print("raw:", raw, "runnum", run_num)
 
 
@@ -104,11 +95,13 @@ def main(args):
         config.get("pipeline_params", {}).get("use_mlp", False)
         and "mlp_opt_params" in config
     )
+    use_logexp = config.get("pipeline_params", {}).get("use_logexp", False)
     gaussians = GaussianModel(
         model_params.sh_degree,
         config=config,
         raw=config["Dataset"].get("raw", False),
         use_mlp=use_mlp,
+        use_logexp=use_logexp,
     )
     gaussians.load_ply(ply_path)
     if use_mlp:

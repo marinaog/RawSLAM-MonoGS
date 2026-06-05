@@ -40,6 +40,7 @@ class SLAM:
             pipeline_params,
         )
         self.use_mlp = bool(config.get("mlp_opt_params"))
+        self.use_logexp = config.get("pipeline_params", {}).get("use_logexp", False)
         self.live_mode = self.config["Dataset"]["type"] == "realsense"
         self.monocular = self.config["Dataset"]["sensor_type"] == "monocular"
         self.use_spherical_harmonics = self.config["Training"]["spherical_harmonics"]
@@ -65,7 +66,7 @@ class SLAM:
         self.dataset = load_dataset(
             model_params, model_params.source_path, config=config
         )
-        self.gaussians = GaussianModel(model_params.sh_degree, config=self.config, dataset=self.dataset, raw=self.raw, use_mlp=self.use_mlp)
+        self.gaussians = GaussianModel(model_params.sh_degree, config=self.config, dataset=self.dataset, raw=self.raw, use_mlp=self.use_mlp, use_logexp=self.use_logexp)
         self.gaussians.init_lr(6.0)
 
         self.gaussians.training_setup(opt_params)

@@ -107,11 +107,17 @@ def render(
             scales = pc.get_scaling
         rotations = pc.get_rotation
 
-    # --- UPDATED COLOR LOGIC ---
     shs = None
-    # If colors are NOT provided by the script, use the original logic
     if colors_precomp is None:
-        if not pc.use_mlp:
+        if getattr(pc, 'use_logexp', False):
+            # Log-space parameterisation: features_dc stores log(color), exp recovers linear HDR
+            colors_precomp = torch.exp(pc._features_dc[:, 0, :])
+        elif pc.use_mlp:
+            if hasattr(pc, 'get_mlp_color'):
+                colors_precomp = pc.get_mlp_color(viewpoint_camera)
+            elif hasattr(pc, 'mlp_colors') and pc.mlp_colors is not None:
+                colors_precomp = pc.mlp_colors
+        else:
             if pipe.convert_SHs_python:
                 shs_view = pc.get_features.transpose(1, 2).view(
                     -1, 3, (pc.max_sh_degree + 1) ** 2
@@ -124,15 +130,6 @@ def render(
                 colors_precomp = torch.clamp_min(sh2rgb + 0.5, 0.0)
             else:
                 shs = pc.get_features
-        else:
-            if hasattr(pc, 'get_mlp_color'):
-                colors_precomp = pc.get_mlp_color(viewpoint_camera)
-            elif hasattr(pc, 'mlp_colors') and pc.mlp_colors is not None:
-                colors_precomp = pc.mlp_colors
-    # If colors_precomp WAS passed as an argument, we skip calculations and set shs to None
-    else:
-        shs = None
-    # ---------------------------
 
     # Rasterize visible Gaussians to image, obtain their radii (on screen).
     if mask is not None:
