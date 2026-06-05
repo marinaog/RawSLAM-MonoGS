@@ -338,8 +338,10 @@ class GaussianModel:
             l.append({"params": [self._features_dc], "lr": bias_lr, "lr_init": bias_lr, "name": "f_dc"})
             l.append({"params": [self._features_rest], "lr": feat_lr, "lr_init": feat_lr, "name": "f_rest"})
         elif self.use_logexp:
-            # Only the per-Gaussian log-color bias; no features_rest, no shared network
+            # Only f_dc is trained; f_rest is registered at lr=0 to satisfy the
+            # prune/densify interface which expects both keys in the optimizer.
             l.append({"params": [self._features_dc], "lr": training_args.feature_lr, "name": "f_dc"})
+            l.append({"params": [self._features_rest], "lr": 0.0, "name": "f_rest"})
         else:
             # Standard SH
             l.append({"params": [self._features_dc], "lr": training_args.feature_lr, "name": "f_dc"})
