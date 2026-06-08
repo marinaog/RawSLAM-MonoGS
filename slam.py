@@ -277,6 +277,8 @@ if __name__ == "__main__":
                 suffix += "_l1"
             if config["pipeline_params"].get("use_mlp", False):
                 suffix += "_mlp"
+            if config["pipeline_params"].get("use_logexp", False):
+                suffix += "_logexp"
             if config["pipeline_params"].get("use_reg", False):
                 suffix += "_reg"
             save_dir_base = os.path.join(base_results_dir, f"{dataset_group}/{scene_name}/{scene_name}{suffix}")
