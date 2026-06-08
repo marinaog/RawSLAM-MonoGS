@@ -340,7 +340,7 @@ class GaussianModel:
         elif self.use_logexp:
             # Only f_dc is trained; f_rest is registered at lr=0 to satisfy the
             # prune/densify interface which expects both keys in the optimizer.
-            l.append({"params": [self._features_dc], "lr": training_args.feature_lr, "name": "f_dc"})
+            l.append({"params": [self._features_dc], "lr": float(training_args.feature_lr), "name": "f_dc"})
             l.append({"params": [self._features_rest], "lr": 0.0, "name": "f_rest"})
         else:
             # Standard SH
