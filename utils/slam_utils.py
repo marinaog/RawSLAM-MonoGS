@@ -1,4 +1,5 @@
 import torch
+from gaussian_splatting.utils.loss_utils import compute_robust_local_weights
 
 
 def image_gradient(image):
@@ -54,11 +55,11 @@ def depth_reg(depth, gt_image, huber_eps=0.1, mask=None):
 
 
 def get_loss_tracking(config, image, depth, opacity, viewpoint, initialization=False):
-    if config["Dataset"].get("raw"):
-        # Multiplicative-only exposure model for linear RAW data.
-        image_ab = torch.exp(viewpoint.exposure_a) * image
-    else:
-        image_ab = torch.exp(viewpoint.exposure_a) * image + viewpoint.exposure_b
+    #if config["Dataset"].get("raw"):
+    #    # Multiplicative-only exposure model for linear RAW data.
+    #    image_ab = torch.exp(viewpoint.exposure_a) * image
+    #else:
+    image_ab = torch.exp(viewpoint.exposure_a) * image + viewpoint.exposure_b
     if config["Training"]["monocular"]:
         return get_loss_tracking_rgb(config, image_ab, depth, opacity, viewpoint)
     return get_loss_tracking_rgbd(config, image_ab, depth, opacity, viewpoint)
@@ -75,20 +76,46 @@ def get_loss_tracking_rgb(config, image, depth, opacity, viewpoint):
     if config["Dataset"].get("raw"):
         image = torch.clamp(image, max=1.0)
 
-    if config.get("Training") and config["Training"].get("loss") == "rawnerf":
+    if config["Training"].get("use_perceptual_transform", False):
+        image = torch.pow(torch.clamp(image, min=1e-5), 1.0 / 2.2)
+        gt_image = torch.pow(torch.clamp(gt_image, min=1e-5), 1.0 / 2.2)
+
+    tracking_loss = config["Training"].get("tracking_loss") or config["Training"].get("loss")
+
+    if tracking_loss == "rawnerf":
         eps = 1e-2
         resid_sq = (image - gt_image) ** 2
-
-        # Scaling by the gradient of the log curve: 1 / (x + eps)
-        # We detach the denominator so it acts as a fixed weight per pixel
         scaling_grad = 1.0 / (image.detach() + eps)
-
-        # Apply mask and opacity weighting
-        # We include opacity because in tracking, we only want to trust well-reconstructed regions
         loss_rgb = (resid_sq * (scaling_grad ** 2)) * rgb_pixel_mask * opacity
+    elif tracking_loss == "l1_rawnerf":
+        eps = 1e-2
+        resid_sq = (image - gt_image)
+        scaling_grad = 1.0 / (image.detach() + eps)
+        loss_rgb = abs(resid_sq * scaling_grad) * rgb_pixel_mask * opacity
+    elif tracking_loss == "log_l2":
+        loss_rgb = (0.5 * (torch.log(image + 1e-3) - torch.log(gt_image + 1e-3)) ** 2) * rgb_pixel_mask * opacity
+    elif tracking_loss == "l2_weight":
+        W = 1.0 / (gt_image + 1e-2)
+        loss_rgb = 0.5 * (image - gt_image) ** 2 * W * rgb_pixel_mask * opacity
+    elif tracking_loss == "l1_reinhard":
+        loss_rgb = torch.abs(image / (1.0 + image) - gt_image / (1.0 + gt_image)) * rgb_pixel_mask * opacity
+    elif tracking_loss == "perceptual_hdr":
+        render_p = torch.pow(torch.clamp(image, min=1e-5), 1.0 / 2.2)
+        gt_p = torch.pow(torch.clamp(gt_image, min=1e-5), 1.0 / 2.2)
+        loss_rgb = torch.abs(render_p - gt_p) * rgb_pixel_mask * opacity
     else:
-        # Original L1 loss
         loss_rgb = opacity * torch.abs(image * rgb_pixel_mask - gt_image * rgb_pixel_mask)
+
+    if config["Training"].get("use_grad_weight", False):
+        grad_v, grad_h = image_gradient(gt_image)
+        grad_mag = (grad_v.pow(2) + grad_h.pow(2)).sum(dim=0, keepdim=True).sqrt()
+        
+        if config["Training"]["use_grad_weight"] == "compute_robust_local_weights":
+            grad_weight = compute_robust_local_weights(grad_mag.unsqueeze(0)).squeeze(0)
+        elif config["Training"]["use_grad_weight"] == "max_grad_weight":
+            grad_weight = grad_mag / (grad_mag.max() + 1e-6) + 0.1 
+
+        loss_rgb = loss_rgb * grad_weight
 
     return loss_rgb.sum() / (rgb_pixel_mask.sum() + 1e-6)
 
@@ -134,6 +161,10 @@ def get_loss_mapping_rgb(config, image, depth, viewpoint):
     if config["Dataset"]["raw"]:
         image = torch.clamp(image, max=1.0)
 
+    if config["Training"].get("use_perceptual_transform", False):
+        image = torch.pow(torch.clamp(image, min=1e-5), 1.0 / 2.2)
+        gt_image = torch.pow(torch.clamp(gt_image, min=1e-5), 1.0 / 2.2)
+
     if config["Training"].get("loss") and config["Training"]["loss"] == "rawnerf":
         resid_sq_clip = (image - gt_image) ** 2
         resid_sq_clip_masked = resid_sq_clip * rgb_pixel_mask
@@ -141,6 +172,29 @@ def get_loss_mapping_rgb(config, image, depth, viewpoint):
         scaling_grad = 1.0 / (image.detach() + 1e-2)
         # Reweighted L2 loss.
         loss_rgb = (resid_sq_clip_masked * scaling_grad**2)
+
+    elif config["Training"].get("loss") and config["Training"]["loss"] == "l1_rawnerf":
+        resid_sq_clip = (image - gt_image)
+        resid_sq_clip_masked = resid_sq_clip * rgb_pixel_mask
+        # Scale by gradient of log tonemapping curve.
+        scaling_grad = 1.0 / (image.detach() + 1e-2)
+        # Reweighted L1 loss.
+        loss_rgb = abs(resid_sq_clip_masked * scaling_grad)
+
+    elif config["Training"].get("loss") and config["Training"]["loss"] == "log_l2":
+        loss_rgb = (0.5 * (torch.log(image + 1e-3) - torch.log(gt_image + 1e-3)) ** 2) * rgb_pixel_mask
+
+    elif config["Training"].get("loss") and config["Training"]["loss"] == "l2_weight":
+        W = 1.0 / (gt_image + 1e-2)
+        loss_rgb = 0.5 * (image - gt_image) ** 2 * W * rgb_pixel_mask
+
+    elif config["Training"].get("loss") and config["Training"]["loss"] == "l1_reinhard":
+        loss_rgb = torch.abs(image / (1.0 + image) - gt_image / (1.0 + gt_image)) * rgb_pixel_mask
+
+    elif config["Training"].get("loss") and config["Training"]["loss"] == "perceptual_hdr":
+        render_p = torch.pow(torch.clamp(image, min=1e-5), 1.0 / 2.2)
+        gt_p = torch.pow(torch.clamp(gt_image, min=1e-5), 1.0 / 2.2)
+        loss_rgb = torch.abs(render_p - gt_p) * rgb_pixel_mask
 
     else: # default and original l1 loss
         loss_rgb = torch.abs(image * rgb_pixel_mask - gt_image * rgb_pixel_mask)
@@ -163,6 +217,10 @@ def get_loss_mapping_rgbd(config, image, depth, viewpoint, initialization=False)
     if config["Dataset"].get("raw"):
         image = torch.clamp(image, max=1.0)
 
+    if config["Training"].get("use_perceptual_transform", False):
+        image = torch.pow(torch.clamp(image, min=1e-5), 1.0 / 2.2)
+        gt_image = torch.pow(torch.clamp(gt_image, min=1e-5), 1.0 / 2.2)
+
     if config["Training"].get("loss") and config["Training"]["loss"] == "rawnerf":
         resid_sq_clip = (image - gt_image) ** 2
         resid_sq_clip_masked = resid_sq_clip * rgb_pixel_mask
@@ -170,6 +228,29 @@ def get_loss_mapping_rgbd(config, image, depth, viewpoint, initialization=False)
         scaling_grad = 1.0 / (image.detach() + 1e-2)
         # Reweighted L2 loss.
         loss_rgb = (resid_sq_clip_masked * scaling_grad**2)
+
+    elif config["Training"].get("loss") and config["Training"]["loss"] == "l1_rawnerf":
+        resid_sq_clip = (image - gt_image)
+        resid_sq_clip_masked = resid_sq_clip * rgb_pixel_mask
+        # Scale by gradient of log tonemapping curve.
+        scaling_grad = 1.0 / (image.detach() + 1e-2)
+        # Reweighted L1 loss.
+        loss_rgb = abs(resid_sq_clip_masked * scaling_grad)
+    
+    elif config["Training"].get("loss") and config["Training"]["loss"] == "log_l2":
+        loss_rgb = (0.5 * (torch.log(image + 1e-3) - torch.log(gt_image + 1e-3)) ** 2) * rgb_pixel_mask
+
+    elif config["Training"].get("loss") and config["Training"]["loss"] == "l2_weight":
+        W = 1.0 / (gt_image + 1e-2)
+        loss_rgb = 0.5 * (image - gt_image) ** 2 * W * rgb_pixel_mask
+
+    elif config["Training"].get("loss") and config["Training"]["loss"] == "l1_reinhard":
+        loss_rgb = torch.abs(image / (1.0 + image) - gt_image / (1.0 + gt_image)) * rgb_pixel_mask
+
+    elif config["Training"].get("loss") and config["Training"]["loss"] == "perceptual_hdr":
+        render_p = torch.pow(torch.clamp(image, min=1e-5), 1.0 / 2.2)
+        gt_p = torch.pow(torch.clamp(gt_image, min=1e-5), 1.0 / 2.2)
+        loss_rgb = torch.abs(render_p - gt_p) * rgb_pixel_mask
 
     else: # default and original l1 loss
         loss_rgb = torch.abs(image * rgb_pixel_mask - gt_image * rgb_pixel_mask)

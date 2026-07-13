@@ -145,6 +145,8 @@ class FrontEnd(mp.Process):
                 exposure_optimizer.zero_grad()
                 loss_tracking = get_loss_tracking(self.config, image, depth, opacity, viewpoint)
                 loss_tracking.backward()
+                del loss_tracking
+                torch.cuda.empty_cache()
                 exposure_optimizer.step()
             self.median_depth = get_median_depth(depth, opacity)
             return render_pkg
@@ -198,10 +200,13 @@ class FrontEnd(mp.Process):
             loss_tracking = get_loss_tracking(
                 self.config, image, depth, opacity, viewpoint
             )
+            loss_val = loss_tracking.item()
             loss_tracking.backward()
+            del loss_tracking
+            torch.cuda.empty_cache()
             if self.config["Results"].get("use_wandb") and cur_frame_idx % 10 == 0:
                 metrics = {
-                    "frontend/loss_tracking": loss_tracking.item(),
+                    "frontend/loss_tracking": loss_val,
                     "frontend/frame_idx": cur_frame_idx
                 }
                 self.frontend_queue.put(["log_metrics", metrics])

@@ -6,7 +6,7 @@ import torch.multiprocessing as mp
 from tqdm import tqdm
 
 from gaussian_splatting.gaussian_renderer import render
-from gaussian_splatting.utils.loss_utils import l1_loss, rawnerf_loss, ssim
+from gaussian_splatting.utils.loss_utils import l1_loss, l1_reinhard_loss, l2_loss_weight, log_l2_loss, perceptual_hdr_loss, rawnerf_loss, ssim
 from utils.logging_utils import Log
 from utils.multiprocessing_utils import clone_obj
 from utils.pose_utils import update_pose
@@ -401,15 +401,62 @@ class BackEnd(mp.Process):
                 # Clamp to avoid extreme outliers if necessary, but keep it linear
                 image = torch.clamp(image, max=1.0)
 
+            if self.config["Training"].get("use_perceptual_transform", False):
+                image = torch.pow(torch.clamp(image, min=1e-5), 1.0 / 2.2)
+                gt_image = torch.pow(torch.clamp(gt_image, min=1e-5), 1.0 / 2.2)
+
+            is_raw = self.config["Dataset"].get("raw", False)
+            if is_raw:
+                use_ssim = self.config["Training"].get("use_ssim", False)
+            else:
+                use_ssim = self.config["Training"].get("use_ssim", True)
+
+            if is_raw and use_ssim:
+                image_for_ssim = torch.pow(torch.clamp(image, min=1e-5), 1.0 / 2.2)
+                gt_image_for_ssim = torch.pow(torch.clamp(gt_image, min=1e-5), 1.0 / 2.2)
+            else:
+                image_for_ssim = image
+                gt_image_for_ssim = gt_image
+
             if self.config["Training"].get("loss") and self.config["Training"]["loss"] == "rawnerf":
                 rgb_boundary_threshold = self.config["Training"]["rgb_boundary_threshold"]
                 mask = (gt_image.sum(dim=0) > rgb_boundary_threshold).expand_as(gt_image)
                 Lrawnerf = rawnerf_loss(image, gt_image, mask=mask)
-                loss = (1.0 - self.opt_params.lambda_dssim) * (Lrawnerf) + self.opt_params.lambda_dssim * (1.0 - ssim(image, gt_image))
+                if not use_ssim:
+                    loss = Lrawnerf
+                else:
+                    loss = (1.0 - self.opt_params.lambda_dssim) * (Lrawnerf) + self.opt_params.lambda_dssim * (1.0 - ssim(image_for_ssim, gt_image_for_ssim))
+
+            elif self.config["Training"].get("loss") and self.config["Training"]["loss"] == "log_l2":
+                if not use_ssim:
+                    loss = log_l2_loss(image, gt_image)
+                else:
+                    loss = (1.0 - self.opt_params.lambda_dssim) * log_l2_loss(image, gt_image) + self.opt_params.lambda_dssim * (1.0 - ssim(image_for_ssim, gt_image_for_ssim))
+
+            elif self.config["Training"].get("loss") and self.config["Training"]["loss"] == "l2_weight":
+                if not use_ssim:
+                    loss = l2_loss_weight(image, gt_image)
+                else:
+                    loss = (1.0 - self.opt_params.lambda_dssim) * l2_loss_weight(image, gt_image) + self.opt_params.lambda_dssim * (1.0 - ssim(image_for_ssim, gt_image_for_ssim))
+
+            elif self.config["Training"].get("loss") and self.config["Training"]["loss"] == "l1_reinhard":
+                if not use_ssim:
+                    loss = l1_reinhard_loss(image, gt_image)
+                else:
+                    loss = (1.0 - self.opt_params.lambda_dssim) * l1_reinhard_loss(image, gt_image) + self.opt_params.lambda_dssim * (1.0 - ssim(image_for_ssim, gt_image_for_ssim))
+
+            elif self.config["Training"].get("loss") and self.config["Training"]["loss"] == "perceptual_hdr":
+                if not use_ssim:
+                    loss = perceptual_hdr_loss(image, gt_image)
+                else:
+                    loss = (1.0 - self.opt_params.lambda_dssim) * perceptual_hdr_loss(image, gt_image) + self.opt_params.lambda_dssim * (1.0 - ssim(image_for_ssim, gt_image_for_ssim))
 
             else:
                 Ll1 = l1_loss(image, gt_image)
-                loss = (1.0 - self.opt_params.lambda_dssim) * (Ll1) + self.opt_params.lambda_dssim * (1.0 - ssim(image, gt_image))
+                if not use_ssim:
+                    loss = Ll1
+                else:
+                    loss = (1.0 - self.opt_params.lambda_dssim) * (Ll1) + self.opt_params.lambda_dssim * (1.0 - ssim(image_for_ssim, gt_image_for_ssim))
             loss.backward()
             if iteration % 100 == 0 and self.config["Results"].get("use_wandb"):
                 metrics = {

@@ -4,6 +4,8 @@ import time
 from argparse import ArgumentParser
 from datetime import datetime
 
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128")
+
 import torch
 import torch.multiprocessing as mp
 import yaml
@@ -51,12 +53,13 @@ class SLAM:
 
         self.raw = False
         self.alpha_threshold = 1.0 / 255.0
-        loss_type = 'l1'
+        if 'Training' in config.keys() and config['Training'].get('loss'):
+            loss_type = config['Training']['loss']
+        else:
+            loss_type = 'l1'
         if 'raw' in self.config['Dataset'].keys() and self.config['Dataset']['raw']:
             self.raw = True
-            self.alpha_threshold = 1.0 / 65535.0
-            if 'Training' in config.keys() and config['Training'].get('loss'):
-                loss_type = config['Training']['loss']
+            self.alpha_threshold = 1.0 / 65535.0            
             print(f"Using 16 bits raw data, a {loss_type} loss and alpha = {config['Training']['alpha']}")
         else:
             print(f'Using 8 bits sRGB data, a {loss_type} loss')
@@ -144,6 +147,10 @@ class SLAM:
                     final=True,
                     monocular=self.monocular,
                 )
+
+                if self.save_dir is not None:
+                    with open(os.path.join(self.save_dir, "ate_rmse.txt"), "w") as f:
+                        f.write(f"{ATE}\n")
 
                 rendering_result = eval_rendering(
                     self.frontend.cameras,
@@ -273,14 +280,33 @@ if __name__ == "__main__":
 
             if config["Training"].get("loss", False) and config["Training"]["loss"] == "rawnerf":
                 suffix += "_l2"
+            elif config["Training"].get("loss", False) and config["Training"]["loss"] == "l1_rawnerf":
+                suffix += "_l1rawnerf"
+            elif config["Training"].get("loss", False) and config["Training"]["loss"] == "log_l2":
+                suffix += "_logl2"
+            elif config["Training"].get("loss", False) and config["Training"]["loss"] == "l1_reinhard":
+                suffix += "_l1reinhard"
             else:
                 suffix += "_l1"
+            if config["Training"].get("use_perceptual_transform", False):
+                suffix += "perc"
             if config["pipeline_params"].get("use_mlp", False):
                 suffix += "_mlp"
             if config["pipeline_params"].get("use_logexp", False):
                 suffix += "_logexp"
             if config["pipeline_params"].get("use_reg", False):
                 suffix += "_reg"
+            if config["Training"].get("use_grad_weight", False):
+                suffix += f"_{config['Training']['use_grad_weight']}"
+            save_dir_base = os.path.join(base_results_dir, f"{dataset_group}/{scene_name}/{scene_name}{suffix}")
+
+            if config["Dataset"].get("raw", False):
+                if config["Training"].get("use_ssim", False):
+                    suffix += f"_ssimTrue"
+            else:
+                if config["Training"].get("use_ssim", False):
+                    suffix += f"_ssimFalse"
+
             save_dir_base = os.path.join(base_results_dir, f"{dataset_group}/{scene_name}/{scene_name}{suffix}")
 
             save_dir = save_dir_base
