@@ -304,7 +304,7 @@ if __name__ == "__main__":
                 if config["Training"].get("use_ssim", False):
                     suffix += f"_ssimTrue"
             else:
-                if config["Training"].get("use_ssim", False):
+                if not config["Training"].get("use_ssim", True):
                     suffix += f"_ssimFalse"
 
             save_dir_base = os.path.join(base_results_dir, f"{dataset_group}/{scene_name}/{scene_name}{suffix}")
