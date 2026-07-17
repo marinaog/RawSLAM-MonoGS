@@ -130,6 +130,7 @@ def build_baseline_rows():
                 "grad_weight_type": "",
                 "use_ssim_specified": True,
                 "use_ssim": True,
+                "use_mlp": False,
                 "feature_lr": "",
                 "ate_rmse": ate_rmse,
                 "psnr": psnr,
@@ -140,15 +141,27 @@ def build_baseline_rows():
     return rows
 
 
+def _scan_exp_dirs(scene_dir: Path):
+    """Yield (scene_name, exp_dir) for all run directories under a scene."""
+    scene = scene_dir.name
+    for exp_dir in sorted(scene_dir.iterdir()):
+        if not exp_dir.is_dir():
+            continue
+        if exp_dir.name == "experiments":
+            # Also scan runs nested inside the experiments/ subfolder
+            for sub in sorted(exp_dir.iterdir()):
+                if sub.is_dir():
+                    yield scene, sub
+        else:
+            yield scene, exp_dir
+
+
 def main():
     rows = []
     for scene_dir in sorted(DATASETS_DIR.iterdir()):
         if not scene_dir.is_dir():
             continue
-        scene = scene_dir.name
-        for exp_dir in sorted(scene_dir.iterdir()):
-            if not exp_dir.is_dir() or exp_dir.name == "experiments":
-                continue
+        for scene, exp_dir in _scan_exp_dirs(scene_dir):
             config_path = exp_dir / "config.yml"
             if not config_path.exists():
                 continue
@@ -165,6 +178,8 @@ def main():
 
             use_ssim_specified = has_key(cfg, "Training", "use_ssim")
             use_ssim = bool(get(cfg, "Training", "use_ssim", default=False))
+
+            use_mlp = bool(get(cfg, "pipeline_params", "use_mlp", default=False))
 
             feature_lr = get(cfg, "opt_params", "feature_lr", default="")
 
@@ -186,6 +201,7 @@ def main():
                 "grad_weight_type": grad_weight_type,
                 "use_ssim_specified": use_ssim_specified,
                 "use_ssim": use_ssim,
+                "use_mlp": use_mlp,
                 "feature_lr": feature_lr,
                 "ate_rmse": stats.get("rmse", ""),
                 "psnr": recon.get("mean_psnr", ""),
@@ -200,7 +216,7 @@ def main():
         "scene", "base_config", "run_index", "experiment_folder",
         "color_space", "loss", "use_logexp", "use_perceptual_transform",
         "use_grad_weight", "grad_weight_type", "use_ssim_specified", "use_ssim",
-        "feature_lr", "ate_rmse", "psnr", "ssim", "lpips", "psnr_raw",
+        "use_mlp", "feature_lr", "ate_rmse", "psnr", "ssim", "lpips", "psnr_raw",
     ]
 
     rows.sort(key=lambda r: (r["scene"], r["base_config"], r["run_index"]))

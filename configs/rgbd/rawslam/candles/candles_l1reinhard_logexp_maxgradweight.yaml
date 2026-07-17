@@ -27,6 +27,5 @@ Training:
   loss: "l1_reinhard"
   use_grad_weight: "max_grad_weight"
 
-
 pipeline_params:
   use_logexp: True

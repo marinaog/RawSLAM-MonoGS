@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Generate ATE RMSE / PSNR tables (mean +/- std, one column per scene) for the
-seven l1_reinhard + use_logexp configurations (A-E, G-H), plus a run-count table.
+"""Generate ATE RMSE / PSNR tables (mean +/- std, one column per scene) for
+configurations A-Q (raw/srgb x loss x logexp x perceptual/ssim/grad-weight
+variants, plus the color-MLP run E), and a run-count table.
 
 Reads results/results.csv (built by build_results_csv.py) and writes:
     results/table_ate_rmse.csv
     results/table_psnr.csv
+    results/table_ssim.csv
+    results/table_lpips.csv
     results/table_run_counts.csv
-    results/report.html   (self-contained HTML report with all three tables)
+    results/table_ablation.csv        (2x2 L1-Reinhard x log-reparam ablation, LDR/HDR)
+    results/table_ablation_latex.txt  (same ablation table, formatted as LaTeX)
+    results/report.html   (self-contained HTML report with all tables)
 
 Usage:
     python scripts/generate_config_report.py
@@ -21,41 +26,101 @@ RESULTS_CSV = os.path.join(ROOT, "results", "results.csv")
 REPORT_HTML = os.path.join(ROOT, "results", "report.html")
 
 CONFIG_DESC = {
-    "A": ("raw", "perc -", "ssim -", "gw -"),
-    "B": ("raw", "perc -", "ssim -", "gw max"),
-    "C": ("raw", "perc +", "ssim -", "gw max"),
-    "D": ("raw", "perc +", "ssim +", "gw max"),
-    "E": ("srgb", "", "ssim n/a", "gw -"),
-    "G": ("srgb", "", "ssim -", "gw -"),
-    "H": ("srgb", "", "ssim -", "gw max"),
+    # key: (color_space, loss, use_logexp, perc, ssim, gw)
+    # use_logexp holds True/False, except for E where it holds the string "mlp"
+    # (a per-Gaussian color MLP run: raw_l1_mlp.yaml, no logexp/perceptual/ssim key set).
+    # RAW
+    "A": ("raw",  "l1", False, "perc -", "ssim n/a", "gw -"),
+    "B": ("raw",  "l1", True, "perc -", "ssim n/a", "gw -"),
+    "C": ("raw",  "l1_reinhard", False, "perc -", "ssim -",   "gw -"),
+    "D": ("raw",  "l1_reinhard", True,  "perc -", "ssim -",   "gw -"),
+    "E": ("raw",  "l1", "mlp", "perc -", "ssim n/a", "gw -"),
+
+    "F": ("raw",  "l1_reinhard", True,  "perc -", "ssim -",   "gw max"),
+    "G": ("raw",  "l1_reinhard", True,  "perc +", "ssim n/a", "gw -"),
+    "H": ("raw",  "l1_reinhard", True,  "perc +", "ssim -",   "gw max"),
+    "I": ("raw",  "l1_reinhard", True,  "perc +", "ssim +",   "gw -"),
+    "J": ("raw",  "l1_reinhard", True,  "perc +", "ssim +",   "gw max"),
+
+    # LDR
+    "K": ("srgb", "l1", False,  "",       "ssim n/a", "gw -"),
+    "L": ("srgb", "l1", True,  "",       "ssim n/a", "gw -"),
+    "M": ("srgb", "l1_reinhard", False, "",       "ssim n/a", "gw -"),
+    "N": ("srgb", "l1_reinhard", True,  "",       "ssim n/a", "gw -"),
+
+    "O": ("srgb", "l1_reinhard", True,  "",       "ssim n/a", "gw max"),
+    "P": ("srgb", "l1_reinhard", True,  "",       "ssim -",   "gw -"),
+    "Q": ("srgb", "l1_reinhard", True,  "",       "ssim -",   "gw max"),
+    # Plain-l1 baselines (no reinhard tonemapping): raw_l1.yaml and logexp.yaml
 }
 
 
 def build_masks(df):
-    base = (df.loss == "l1_reinhard") & (df.use_logexp == True)  # noqa: E712
+    base_logexp    = (df.loss == "l1_reinhard") & (df.use_logexp == True)   # noqa: E712
+    base_nologexp  = (df.loss == "l1_reinhard") & (df.use_logexp == False)  # noqa: E712
+    # Plain l1 (no reinhard tonemapping): older runs (e.g. raw_l1.yaml) carry no
+    # Training.loss key at all, so df.loss is NaN; newer runs of the same config
+    # (e.g. raw_l1_logexp) write it out explicitly as the string "l1". Both mean
+    # the same plain-l1 loss. Excludes the unrelated "l1_rawnerf"/"rawnerf"/etc.
+    # loss variants and the hardcoded baseline_srgb_l1_ssimTrue rows (those set
+    # use_ssim explicitly and are filtered out below via use_ssim_specified).
+    plain_l1 = df.loss.isna() | (df.loss == "l1")
     return {
-        "A": base & (df.color_space == "raw") & (df.use_perceptual_transform == False)
-                  & (df.use_ssim == False) & (df.use_grad_weight == False),
-        "B": base & (df.color_space == "raw") & (df.use_perceptual_transform == False)
-                  & (df.use_ssim == False) & (df.use_grad_weight == True)
-                  & (df.grad_weight_type == "max_grad_weight"),
-        "C": base & (df.color_space == "raw") & (df.use_perceptual_transform == True)
-                  & (df.use_ssim == False) & (df.use_grad_weight == True)
-                  & (df.grad_weight_type == "max_grad_weight"),
-        "D": base & (df.color_space == "raw") & (df.use_perceptual_transform == True)
-                  & (df.use_ssim == True) & (df.use_grad_weight == True)
-                  & (df.grad_weight_type == "max_grad_weight"),
-        # E: use_ssim key is absent from config.yml entirely (not explicitly set either way).
-        # (No F: no run has use_ssim absent AND grad_weight_type == max_grad_weight --
-        # the "_gw"/"_gw_max"-named folders without an explicit use_ssim key store
-        # use_grad_weight: true, not the string "max_grad_weight".)
-        "E": base & (df.color_space == "srgb") & (df.use_ssim_specified == False)
-                  & (df.use_grad_weight == False),
-        # G/H: use_ssim explicitly set to false in config.yml (the "_ssimFalse" runs)
-        "G": base & (df.color_space == "srgb") & (df.use_ssim_specified == True) & (df.use_ssim == False)
-                  & (df.use_grad_weight == False),
-        "H": base & (df.color_space == "srgb") & (df.use_ssim_specified == True) & (df.use_ssim == False)
-                  & (df.use_grad_weight == True) & (df.grad_weight_type == "max_grad_weight"),
+        # A/B: plain l1 loss (no reinhard tonemapping), raw color space, per-Gaussian
+        # color (not the MLP color head -- see E). raw_l1.yaml (no logexp) and its
+        # logexp variant.
+        "A": plain_l1 & (df.color_space == "raw") & (df.use_logexp == False)
+                      & (df.use_perceptual_transform == False) & (df.use_mlp == False)
+                      & (df.use_ssim_specified == False) & (df.use_grad_weight == False),
+        "B": plain_l1 & (df.color_space == "raw") & (df.use_logexp == True)
+                      & (df.use_perceptual_transform == False) & (df.use_mlp == False)
+                      & (df.use_ssim_specified == False) & (df.use_grad_weight == False),
+        # C/D: l1_reinhard, raw, no perceptual transform, no SSIM, no grad weight --
+        # without vs. with logexp.
+        "C": base_nologexp & (df.color_space == "raw") & (df.use_perceptual_transform == False)
+                           & (df.use_ssim == False) & (df.use_grad_weight == False),
+        "D": base_logexp & (df.color_space == "raw") & (df.use_perceptual_transform == False)
+                         & (df.use_ssim == False) & (df.use_grad_weight == False),
+        # E: color MLP head instead of per-Gaussian color (raw_l1_mlp.yaml). No
+        # logexp/perceptual/ssim key set for these runs.
+        "E": plain_l1 & (df.color_space == "raw") & (df.use_logexp == False)
+                      & (df.use_mlp == True) & (df.use_grad_weight == False),
+        "F": base_logexp & (df.color_space == "raw") & (df.use_perceptual_transform == False)
+                         & (df.use_ssim == False) & (df.use_grad_weight == True)
+                         & (df.grad_weight_type == "max_grad_weight"),
+        # G: perceptual transform on, no grad weighting, use_ssim key absent
+        # (raw_l1reinhardperc_logexp.yaml).
+        "G": base_logexp & (df.color_space == "raw") & (df.use_perceptual_transform == True)
+                         & (df.use_ssim_specified == False) & (df.use_grad_weight == False),
+        "H": base_logexp & (df.color_space == "raw") & (df.use_perceptual_transform == True)
+                         & (df.use_ssim == False) & (df.use_grad_weight == True)
+                         & (df.grad_weight_type == "max_grad_weight"),
+        "I": base_logexp & (df.color_space == "raw") & (df.use_perceptual_transform == True)
+                         & (df.use_ssim_specified == True) & (df.use_ssim == True)
+                         & (df.use_grad_weight == False),
+        "J": base_logexp & (df.color_space == "raw") & (df.use_perceptual_transform == True)
+                         & (df.use_ssim == True) & (df.use_grad_weight == True)
+                         & (df.grad_weight_type == "max_grad_weight"),
+        # K/L: plain l1 loss (no reinhard tonemapping), srgb color space --
+        # without vs. with logexp.
+        "K": plain_l1 & (df.color_space == "srgb") & (df.use_logexp == False)
+                      & (df.use_ssim_specified == False) & (df.use_grad_weight == False),
+        "L": plain_l1 & (df.color_space == "srgb") & (df.use_logexp == True)
+                      & (df.use_ssim_specified == False) & (df.use_grad_weight == False),
+        # M: l1_reinhard WITHOUT logexp (baseline).
+        "M": base_nologexp & (df.color_space == "srgb") & (df.use_ssim_specified == False)
+                           & (df.use_grad_weight == False),
+        # N: use_ssim key is absent from config.yml entirely (not explicitly set either way).
+        "N": base_logexp & (df.color_space == "srgb") & (df.use_ssim_specified == False)
+                         & (df.use_grad_weight == False),
+        # O: use_ssim absent AND grad_weight_type == max_grad_weight (l1reinhard_logexp_maxgradweight.yaml).
+        "O": base_logexp & (df.color_space == "srgb") & (df.use_ssim_specified == False)
+                         & (df.use_grad_weight == True) & (df.grad_weight_type == "max_grad_weight"),
+        # P/Q: use_ssim explicitly set to false in config.yml (the "_ssimFalse" runs)
+        "P": base_logexp & (df.color_space == "srgb") & (df.use_ssim_specified == True) & (df.use_ssim == False)
+                         & (df.use_grad_weight == False),
+        "Q": base_logexp & (df.color_space == "srgb") & (df.use_ssim_specified == True) & (df.use_ssim == False)
+                         & (df.use_grad_weight == True) & (df.grad_weight_type == "max_grad_weight"),
     }
 
 
@@ -69,11 +134,17 @@ def compute_results(df, scenes):
             s = sub[sub.scene == scene]
             ate = s["ate_rmse"].dropna()
             psnr = s["psnr"].dropna()
+            ssim = s["ssim"].dropna()
+            lpips = s["lpips"].dropna()
             row[scene] = {
                 "ate_mean": ate.mean() if len(ate) else None,
                 "ate_std": ate.std() if len(ate) > 1 else None,
                 "psnr_mean": psnr.mean() if len(psnr) else None,
                 "psnr_std": psnr.std() if len(psnr) > 1 else None,
+                "ssim_mean": ssim.mean() if len(ssim) else None,
+                "ssim_std": ssim.std() if len(ssim) > 1 else None,
+                "lpips_mean": lpips.mean() if len(lpips) else None,
+                "lpips_std": lpips.std() if len(lpips) > 1 else None,
                 "n": len(s),
             }
         results[key] = row
@@ -102,8 +173,14 @@ def fmt_cell(mean, std, n, decimals):
 
 
 def config_cell_html(key):
-    cs, perc, ssim, gw = CONFIG_DESC[key]
+    cs, loss, use_logexp, perc, ssim, gw = CONFIG_DESC[key]
+    if use_logexp == "mlp":
+        logexp_label = "color mlp"
+    else:
+        logexp_label = "logexp +" if use_logexp else "logexp -"
     tags = f'<span class="tag cs-{cs}">{cs}</span>'
+    tags += f'<span class="tag">{loss}</span>'
+    tags += f'<span class="tag">{logexp_label}</span>'
     if perc:
         tags += f'<span class="tag">{perc}</span>'
     tags += f'<span class="tag">{ssim}</span><span class="tag">{gw}</span>'
@@ -150,21 +227,112 @@ def build_count_table(results, scenes, scene_labels):
     return f"<table>\n<thead>{thead}</thead>\n<tbody>{''.join(rows)}{total_row}</tbody>\n</table>"
 
 
-def save_flat_csv(results, scenes, path, fields):
+def save_flat_csv(results, scenes, path, fields, add_summary=False):
     single_field = fields[0] if len(fields) == 1 else None
     rows = []
     for key in CONFIG_DESC:
-        cs, perc, ssim, gw = CONFIG_DESC[key]
-        row = {"config": key, "color_space": cs, "perc": perc, "ssim": ssim, "grad_weight": gw}
+        cs, loss, use_logexp, perc, ssim, gw = CONFIG_DESC[key]
+        row = {"config": key, "color_space": cs, "loss": loss, "use_logexp": use_logexp,
+               "perc": perc, "ssim": ssim, "grad_weight": gw}
+        scene_vals = []
         for scene in scenes:
             d = results[key][scene]
             if single_field is not None:
-                row[scene] = d[single_field]
+                val = d[single_field]
+                row[scene] = val
+                if val is not None:
+                    scene_vals.append(val)
             else:
                 for field in fields:
                     row[f"{scene}_{field}"] = d[field]
+        if add_summary:
+            vals = pd.Series(scene_vals, dtype=float)
+            row["mean"] = vals.mean() if len(vals) else None
+            row["std_dev"] = vals.std() if len(vals) > 1 else None
         rows.append(row)
     pd.DataFrame(rows).to_csv(path, index=False)
+
+
+# Ablation rows: (l1_reinhard?, log-reparam?, LDR config key, HDR config key).
+# LDR = srgb, HDR = raw. Each key is the "base" member of its family (no
+# perceptual transform, no SSIM term, no grad weighting) so the only things
+# that vary row-to-row are the L1-Reinhard and log-reparameterization toggles.
+ABLATION_ROWS = [
+    (False, False, "K", "A"),
+    (False, True,  "L", "B"),
+    (True,  False, "M", "C"),
+    (True,  True,  "N", "D"),
+]
+
+
+def scene_mean_of_means(results, scenes, key, field):
+    vals = [results[key][scene][field] for scene in scenes if results[key][scene][field] is not None]
+    return sum(vals) / len(vals) if vals else None
+
+
+def compute_ablation_stats(results, scenes):
+    stats = {}
+    for _, _, ldr_key, hdr_key in ABLATION_ROWS:
+        for key in (ldr_key, hdr_key):
+            if key in stats:
+                continue
+            ate_m = scene_mean_of_means(results, scenes, key, "ate_mean")
+            stats[key] = {
+                "ate_cm": ate_m * 100 if ate_m is not None else None,
+                "psnr": scene_mean_of_means(results, scenes, key, "psnr_mean"),
+                "ssim": scene_mean_of_means(results, scenes, key, "ssim_mean"),
+                "lpips": scene_mean_of_means(results, scenes, key, "lpips_mean"),
+            }
+    return stats
+
+
+def save_ablation_csv(stats, path):
+    rows = []
+    for reinhard, logexp, ldr_key, hdr_key in ABLATION_ROWS:
+        row = {"l1_reinhard": "YES" if reinhard else "NO", "log_reparam": "YES" if logexp else "NO"}
+        for group, key in (("ldr", ldr_key), ("hdr", hdr_key)):
+            s = stats[key]
+            row[f"{group}_config"] = key
+            row[f"{group}_ate_rmse_cm"] = s["ate_cm"]
+            row[f"{group}_psnr"] = s["psnr"]
+            row[f"{group}_ssim"] = s["ssim"]
+            row[f"{group}_lpips"] = s["lpips"]
+        rows.append(row)
+    pd.DataFrame(rows).to_csv(path, index=False)
+
+
+def _fmt_num(val, decimals):
+    return f"{val:.{decimals}f}" if val is not None else "---"
+
+
+def ablation_latex(stats):
+    lines = [
+        r"\begin{table*}[t]",
+        r"\centering",
+        r"\resizebox{\linewidth}{!}{%",
+        r"\begin{tabular}{cc|cccc|cccc}",
+        r"\toprule",
+        r"\multicolumn{2}{c|}{Config} & \multicolumn{4}{c|}{LDR} & \multicolumn{4}{c}{HDR} \\",
+        r"+ L1-Reinhard & + log reparam. & ATE RMSE (cm)$\downarrow$ & PSNR (dB)$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ & ATE RMSE (cm)$\downarrow$ & PSNR (dB)$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ \\ \midrule",
+    ]
+    for reinhard, logexp, ldr_key, hdr_key in ABLATION_ROWS:
+        reinhard_cell = r"\textbf{YES}" if reinhard else "NO"
+        logexp_cell = r"\textbf{YES}" if logexp else "NO"
+        ldr, hdr = stats[ldr_key], stats[hdr_key]
+        cells = [reinhard_cell, logexp_cell]
+        for s in (ldr, hdr):
+            cells += [
+                _fmt_num(s["ate_cm"], 2), _fmt_num(s["psnr"], 2),
+                _fmt_num(s["ssim"], 3), _fmt_num(s["lpips"], 3),
+            ]
+        lines.append(" & ".join(cells) + r" \\")
+    lines += [
+        r"\bottomrule",
+        r"\end{tabular}%",
+        r"}",
+        r"\end{table*}",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 PAGE_TEMPLATE = """<title>l1_reinhard + logexp -- ATE &amp; PSNR by scene</title>
@@ -300,8 +468,10 @@ PAGE_TEMPLATE = """<title>l1_reinhard + logexp -- ATE &amp; PSNR by scene</title
       best value in each scene column is highlighted.
     </p>
     <div class="filter-strip">
-      <span class="pill">loss = l1_reinhard</span>
-      <span class="pill">use_logexp = true</span>
+      <span class="pill">A/B, K/L: plain l1 (raw/srgb)</span>
+      <span class="pill">E: raw plain l1, color MLP head</span>
+      <span class="pill">C/D, M/N: l1_reinhard, no-logexp / logexp (raw/srgb)</span>
+      <span class="pill">F-J, O-Q: l1_reinhard + logexp, perc/ssim/gw variants</span>
     </div>
   </header>
 
@@ -323,6 +493,24 @@ PAGE_TEMPLATE = """<title>l1_reinhard + logexp -- ATE &amp; PSNR by scene</title
     </div>
   </section>
 
+  <section class="block" id="ssim">
+    <div class="block-head"><h2>SSIM -- higher is better</h2><span class="metric-note">0-1</span></div>
+    <div class="table-scroll">{ssim_table}</div>
+    <div class="legend">
+      <span><span class="swatch"></span>best (highest) value per scene</span>
+      <span><span class="na">-</span>&nbsp; no completed run for this combination</span>
+    </div>
+  </section>
+
+  <section class="block" id="lpips">
+    <div class="block-head"><h2>LPIPS -- lower is better</h2><span class="metric-note">0-1</span></div>
+    <div class="table-scroll">{lpips_table}</div>
+    <div class="legend">
+      <span><span class="swatch"></span>best (lowest) value per scene</span>
+      <span><span class="na">-</span>&nbsp; no completed run for this combination</span>
+    </div>
+  </section>
+
   <section class="block" id="counts">
     <div class="block-head"><h2>Run counts per config &amp; scene</h2><span class="metric-note">n runs</span></div>
     <div class="table-scroll">{count_table}</div>
@@ -333,12 +521,22 @@ PAGE_TEMPLATE = """<title>l1_reinhard + logexp -- ATE &amp; PSNR by scene</title
     <code>psnr/after_opt/final_result.json</code> (PSNR/SSIM/LPIPS) and
     <code>plot/stats_final.json</code> (ATE RMSE). Regenerate with
     <code>python scripts/generate_config_report.py</code>.<br/>
-    <strong>ssim n/a</strong> (E): the <code>use_ssim</code> key is absent from
-    <code>config.yml</code> entirely. <strong>ssim -</strong> (G, H): <code>use_ssim: false</code>
-    is set explicitly (the <code>_ssimFalse</code> runs). There is no row for "srgb, ssim n/a,
-    gw max": the <code>_gw</code>/<code>_gw_max</code>-named folders without an explicit
-    <code>use_ssim</code> key store <code>use_grad_weight: true</code>, not the string
-    <code>max_grad_weight</code>, so they don't match that combination.
+    <strong>ssim n/a</strong> (A, B, E, G, K, L, M, N): the <code>use_ssim</code> key is absent
+    from <code>config.yml</code> entirely. <strong>ssim -</strong> (C, D, F, H, P, Q):
+    <code>use_ssim: false</code> (implicit default or, for P/Q, set explicitly -- the
+    <code>_ssimFalse</code> runs). <strong>ssim +</strong> (I, J): <code>use_ssim: true</code>
+    is set explicitly. Note that the pre-existing <code>_gw</code>/<code>_gw_max</code>-named
+    folders without an explicit <code>use_ssim</code> key store <code>use_grad_weight: true</code>,
+    not the string <code>max_grad_weight</code>, so they don't match G/N.
+    <strong>C, M</strong> are the l1_reinhard no-logexp baselines: <code>use_logexp</code> is
+    absent or false in <code>pipeline_params</code> (configs <code>_l1reinhard.yaml</code> and
+    <code>_raw_l1reinhard.yaml</code>).
+    <strong>A, B, K, L</strong> use plain <code>l1</code> loss (no reinhard tonemapping, no
+    <code>Training.loss</code> key at all -- <code>df.loss</code> is NaN): <code>_raw_l1.yaml</code>
+    / raw+logexp (A/B) and <code>_logexp.yaml</code> / srgb no-logexp (K/L).
+    <strong>E</strong> is <code>_raw_l1_mlp.yaml</code>: same plain-l1 raw baseline as A, but
+    with a per-pixel color MLP head (<code>pipeline_params.use_mlp: true</code>) instead of
+    per-Gaussian color.
   </footer>
 </div>
 """
@@ -352,24 +550,44 @@ def main():
     results = compute_results(df, scenes)
     best_ate = best_per_scene(results, scenes, "ate_mean", pick_min=True)
     best_psnr = best_per_scene(results, scenes, "psnr_mean", pick_min=False)
+    best_ssim = best_per_scene(results, scenes, "ssim_mean", pick_min=False)
+    best_lpips = best_per_scene(results, scenes, "lpips_mean", pick_min=True)
 
     ate_table = build_metric_table(results, scenes, scene_labels, "ate", 3, best_ate)
     psnr_table = build_metric_table(results, scenes, scene_labels, "psnr", 2, best_psnr)
+    ssim_table = build_metric_table(results, scenes, scene_labels, "ssim", 3, best_ssim)
+    lpips_table = build_metric_table(results, scenes, scene_labels, "lpips", 3, best_lpips)
     count_table = build_count_table(results, scenes, scene_labels)
 
     out_dir = os.path.dirname(RESULTS_CSV)
-    save_flat_csv(results, scenes, os.path.join(out_dir, "table_ate_rmse.csv"), ["ate_mean"])
-    save_flat_csv(results, scenes, os.path.join(out_dir, "table_psnr.csv"), ["psnr_mean"])
+    save_flat_csv(results, scenes, os.path.join(out_dir, "table_ate_rmse.csv"), ["ate_mean"], add_summary=True)
+    save_flat_csv(results, scenes, os.path.join(out_dir, "table_psnr.csv"), ["psnr_mean"], add_summary=True)
+    save_flat_csv(results, scenes, os.path.join(out_dir, "table_ssim.csv"), ["ssim_mean"], add_summary=True)
+    save_flat_csv(results, scenes, os.path.join(out_dir, "table_lpips.csv"), ["lpips_mean"], add_summary=True)
     save_flat_csv(results, scenes, os.path.join(out_dir, "table_run_counts.csv"), ["n"])
 
-    html = PAGE_TEMPLATE.format(ate_table=ate_table, psnr_table=psnr_table, count_table=count_table)
+    ablation_stats = compute_ablation_stats(results, scenes)
+    save_ablation_csv(ablation_stats, os.path.join(out_dir, "table_ablation.csv"))
+    ablation_txt_path = os.path.join(out_dir, "table_ablation_latex.txt")
+    with open(ablation_txt_path, "w") as f:
+        f.write(ablation_latex(ablation_stats))
+
+    html = PAGE_TEMPLATE.format(
+        ate_table=ate_table, psnr_table=psnr_table,
+        ssim_table=ssim_table, lpips_table=lpips_table,
+        count_table=count_table,
+    )
     with open(REPORT_HTML, "w") as f:
         f.write(html)
 
     print(f"Wrote {REPORT_HTML}")
     print(f"Wrote {os.path.join(out_dir, 'table_ate_rmse.csv')}")
     print(f"Wrote {os.path.join(out_dir, 'table_psnr.csv')}")
+    print(f"Wrote {os.path.join(out_dir, 'table_ssim.csv')}")
+    print(f"Wrote {os.path.join(out_dir, 'table_lpips.csv')}")
     print(f"Wrote {os.path.join(out_dir, 'table_run_counts.csv')}")
+    print(f"Wrote {os.path.join(out_dir, 'table_ablation.csv')}")
+    print(f"Wrote {ablation_txt_path}")
 
 
 if __name__ == "__main__":
