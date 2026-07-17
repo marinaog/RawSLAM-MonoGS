@@ -401,7 +401,8 @@ class BackEnd(mp.Process):
                 # Clamp to avoid extreme outliers if necessary, but keep it linear
                 image = torch.clamp(image, max=1.0)
 
-            if self.config["Training"].get("use_perceptual_transform", False):
+            use_perceptual_transform = self.config["Training"].get("use_perceptual_transform", False)
+            if use_perceptual_transform:
                 image = torch.pow(torch.clamp(image, min=1e-5), 1.0 / 2.2)
                 gt_image = torch.pow(torch.clamp(gt_image, min=1e-5), 1.0 / 2.2)
 
@@ -411,7 +412,7 @@ class BackEnd(mp.Process):
             else:
                 use_ssim = self.config["Training"].get("use_ssim", True)
 
-            if is_raw and use_ssim:
+            if is_raw and use_ssim and not use_perceptual_transform:
                 image_for_ssim = torch.pow(torch.clamp(image, min=1e-5), 1.0 / 2.2)
                 gt_image_for_ssim = torch.pow(torch.clamp(gt_image, min=1e-5), 1.0 / 2.2)
             else:
