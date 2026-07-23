@@ -13,6 +13,7 @@ import csv
 from pathlib import Path
 
 import build_results_csv
+import generate_ablation_plot
 import generate_config_report
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,6 +41,7 @@ def main():
         print(f"-> No new runs found (still {after} rows).")
 
     generate_config_report.main()
+    generate_ablation_plot.main()
 
 
 if __name__ == "__main__":

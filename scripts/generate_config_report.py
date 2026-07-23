@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate ATE RMSE / PSNR tables (mean +/- std, one column per scene) for
-configurations A-Q (raw/srgb x loss x logexp x perceptual/ssim/grad-weight
+configurations A-Q plus R/S (raw/srgb x loss x logexp x perceptual/ssim/grad-weight
 variants, plus the color-MLP run E), and a run-count table.
 
 Reads results/results.csv (built by build_results_csv.py) and writes:
@@ -41,6 +41,8 @@ CONFIG_DESC = {
     "H": ("raw",  "l1_reinhard", True,  "perc +", "ssim -",   "gw max"),
     "I": ("raw",  "l1_reinhard", True,  "perc +", "ssim +",   "gw -"),
     "J": ("raw",  "l1_reinhard", True,  "perc +", "ssim +",   "gw max"),
+    "R": ("raw",  "l1_reinhard", True,  "perc -", "ssim +",   "gw max"),
+    "S": ("raw",  "l1_reinhard", True,  "perc -", "ssim +",   "gw -"),
 
     # LDR
     "K": ("srgb", "l1", False,  "",       "ssim n/a", "gw -"),
@@ -101,6 +103,15 @@ def build_masks(df):
         "J": base_logexp & (df.color_space == "raw") & (df.use_perceptual_transform == True)
                          & (df.use_ssim == True) & (df.use_grad_weight == True)
                          & (df.grad_weight_type == "max_grad_weight"),
+        # R: no perceptual transform, SSIM explicitly on, max grad weighting
+        # (raw_l1reinhard_logexp_maxgradweight_ssimTrue.yaml).
+        "R": base_logexp & (df.color_space == "raw") & (df.use_perceptual_transform == False)
+                         & (df.use_ssim_specified == True) & (df.use_ssim == True)
+                         & (df.use_grad_weight == True) & (df.grad_weight_type == "max_grad_weight"),
+        # S: no perceptual transform, SSIM explicitly on, no grad weighting.
+        "S": base_logexp & (df.color_space == "raw") & (df.use_perceptual_transform == False)
+                         & (df.use_ssim_specified == True) & (df.use_ssim == True)
+                         & (df.use_grad_weight == False),
         # K/L: plain l1 loss (no reinhard tonemapping), srgb color space --
         # without vs. with logexp.
         "K": plain_l1 & (df.color_space == "srgb") & (df.use_logexp == False)
@@ -264,6 +275,15 @@ ABLATION_ROWS = [
     (True,  True,  "N", "D"),
 ]
 
+# Sub-ablation rows for the fixed "log. param. + L1-Reinhard" setting,
+# varying L_SSIM (whether the SSIM term is active) and grad-weight (max).
+# (l_ssim_label, weight_label, LDR config key, HDR config key)
+SSIM_WEIGHT_ROWS = [
+    ("NO",  "YES", "Q", "F"),   # ssim off, grad-weight on
+    ("YES", "NO",  "N", "I"),   # ssim on,  grad-weight off
+    ("YES", "YES", "O", "R"),   # ssim on,  grad-weight on
+]
+
 
 def scene_mean_of_means(results, scenes, key, field):
     vals = [results[key][scene][field] for scene in scenes if results[key][scene][field] is not None]
@@ -272,21 +292,26 @@ def scene_mean_of_means(results, scenes, key, field):
 
 def compute_ablation_stats(results, scenes):
     stats = {}
-    for _, _, ldr_key, hdr_key in ABLATION_ROWS:
-        for key in (ldr_key, hdr_key):
-            if key in stats:
-                continue
-            ate_m = scene_mean_of_means(results, scenes, key, "ate_mean")
-            stats[key] = {
-                "ate_cm": ate_m * 100 if ate_m is not None else None,
-                "psnr": scene_mean_of_means(results, scenes, key, "psnr_mean"),
-                "ssim": scene_mean_of_means(results, scenes, key, "ssim_mean"),
-                "lpips": scene_mean_of_means(results, scenes, key, "lpips_mean"),
-            }
+    all_row_sets = [ABLATION_ROWS, SSIM_WEIGHT_ROWS]
+    for row_set in all_row_sets:
+        for *_, ldr_key, hdr_key in row_set:
+            for key in (ldr_key, hdr_key):
+                if key in stats:
+                    continue
+                ate_m = scene_mean_of_means(results, scenes, key, "ate_mean")
+                stats[key] = {
+                    "ate_cm": ate_m * 100 if ate_m is not None else None,
+                    "psnr": scene_mean_of_means(results, scenes, key, "psnr_mean"),
+                    "ssim": scene_mean_of_means(results, scenes, key, "ssim_mean"),
+                    "lpips": scene_mean_of_means(results, scenes, key, "lpips_mean"),
+                }
     return stats
 
 
 def save_ablation_csv(stats, path):
+    cols = ["l1_reinhard", "log_reparam", "ldr_config", "ldr_ate_rmse_cm",
+            "ldr_psnr", "ldr_ssim", "ldr_lpips",
+            "hdr_config", "hdr_ate_rmse_cm", "hdr_psnr", "hdr_ssim", "hdr_lpips"]
     rows = []
     for reinhard, logexp, ldr_key, hdr_key in ABLATION_ROWS:
         row = {"l1_reinhard": "YES" if reinhard else "NO", "log_reparam": "YES" if logexp else "NO"}
@@ -298,7 +323,26 @@ def save_ablation_csv(stats, path):
             row[f"{group}_ssim"] = s["ssim"]
             row[f"{group}_lpips"] = s["lpips"]
         rows.append(row)
-    pd.DataFrame(rows).to_csv(path, index=False)
+
+    # Blank separator then sub-ablation section
+    rows.append({c: "" for c in cols})
+    rows.append({"l1_reinhard": "L_SSIM", "log_reparam": "Weight",
+                 "ldr_config": "log. param. + L1-Reinhard (LDR)", "ldr_ate_rmse_cm": "",
+                 "ldr_psnr": "", "ldr_ssim": "", "ldr_lpips": "",
+                 "hdr_config": "log. param. + L1-Reinhard (HDR)", "hdr_ate_rmse_cm": "",
+                 "hdr_psnr": "", "hdr_ssim": "", "hdr_lpips": ""})
+    for ssim_label, weight_label, ldr_key, hdr_key in SSIM_WEIGHT_ROWS:
+        row = {"l1_reinhard": ssim_label, "log_reparam": weight_label}
+        for group, key in (("ldr", ldr_key), ("hdr", hdr_key)):
+            s = stats[key]
+            row[f"{group}_config"] = key
+            row[f"{group}_ate_rmse_cm"] = s["ate_cm"]
+            row[f"{group}_psnr"] = s["psnr"]
+            row[f"{group}_ssim"] = s["ssim"]
+            row[f"{group}_lpips"] = s["lpips"]
+        rows.append(row)
+
+    pd.DataFrame(rows, columns=cols).to_csv(path, index=False)
 
 
 def _fmt_num(val, decimals):
@@ -326,6 +370,24 @@ def ablation_latex(stats):
                 _fmt_num(s["ssim"], 3), _fmt_num(s["lpips"], 3),
             ]
         lines.append(" & ".join(cells) + r" \\")
+    lines += [
+        r"\midrule \\",
+        r"\multicolumn{2}{l|}{\textbf{L1-Reinhard + log.\ param.\ }} & \multicolumn{4}{c|}{LDR} & \multicolumn{4}{c}{HDR} \\",
+        r"\midrule",
+        r"$L_{\text{SSIM}}$ & Weight & ATE RMSE (cm)$\downarrow$ & PSNR (dB)$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ & ATE RMSE (cm)$\downarrow$ & PSNR (dB)$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ \\ \midrule",
+    ]
+    for i, (ssim_label, weight_label, ldr_key, hdr_key) in enumerate(SSIM_WEIGHT_ROWS):
+        ssim_cell = r"\textbf{YES}" if ssim_label == "YES" else "NO"
+        weight_cell = r"\textbf{YES}" if weight_label == "YES" else "NO"
+        ldr, hdr = stats[ldr_key], stats[hdr_key]
+        cells = [ssim_cell, weight_cell]
+        for s in (ldr, hdr):
+            cells += [
+                _fmt_num(s["ate_cm"], 2), _fmt_num(s["psnr"], 2),
+                _fmt_num(s["ssim"], 3), _fmt_num(s["lpips"], 3),
+            ]
+        sep = r" \\ \midrule" if i < len(SSIM_WEIGHT_ROWS) - 1 else r" \\"
+        lines.append(" & ".join(cells) + sep)
     lines += [
         r"\bottomrule",
         r"\end{tabular}%",

@@ -155,7 +155,8 @@ def eval_rendering(
     latest_frame_idx = kf_indices[-1] + 2 if iteration else kf_indices[-1] + 1
 
     s = 0
-    print(f'Saving 5 images every {int(len(kf_indices)/5)} frames')
+    save_every = max(1, int((end_idx / interval) / 5))
+    print(f'Saving 5 images every {save_every * interval} frames')
     for idx in range(0, end_idx, interval):
         if idx in kf_indices:
             continue
@@ -192,7 +193,7 @@ def eval_rendering(
             pred = (image.detach().cpu().numpy().transpose((1, 2, 0)) * 255).astype(np.uint8)
         gt = cv2.cvtColor(gt, cv2.COLOR_BGR2RGB)
         pred = cv2.cvtColor(pred, cv2.COLOR_BGR2RGB)
-        if s == int(len(kf_indices)/5):
+        if s == save_every:
             print(f"Saving img {idx}")
             s=0
             if raw:

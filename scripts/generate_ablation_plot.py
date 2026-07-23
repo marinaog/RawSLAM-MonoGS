@@ -31,31 +31,35 @@ SLOTS = {
     "B": "#FF4D4D",  # Bright Red-Pink
     "C": "#E01B24",  # Dark Crimson Red
     "D": "#590000",  # Deepest Maroon
+    "E": "orange",
 
     # Blueish series
     "A'": "#89A4EB",
     "B'": "#3584e4",
     "C'": "#2561a9",
-    "D'": "#10345f"
+    "D'": "#10345f",
+    "E'": "orange"
 }
 
 LABELS = {
-    "A": "LDR baseline",
-    "B": "LDR + logexp",
-    "C": "LDR + L-Reinhard",
-    "D": "LDR + logexp + L-Reinhard",
-    "A'": "HDR vanilla",
-    "B'": "HDR + logexp",
-    "C'": "HDR + L-Reinhard",
-    "D'": "HDR + logexp + L-Reinhard",
+    "A": "baseline",
+    "B": "log. param",
+    "C": "L1-Reinhard",
+    "D": "log. param. + L11-Reinhard",
+    "E": "log. param + L-Reinhard + grad-weighted",
+    "A'": "vanilla",
+    "B'": "log. param",
+    "C'": "L1-Reinhard",
+    "D'": "log. param + L1-Reinhard",
+    "E'": "log. param + L-Reinhard + L-SSIM + grad-weighted",
 }
 
-IS_HDR = {"A": False, "B": False, "C": False, "D": False, "A'": True, "B'": True, "C'": True, "D'": True}
+IS_HDR = {"A": False, "B": False, "C": False, "D": False, "E": False, "A'": True, "B'": True, "C'": True, "D'": True, "E'": True}
 DISCONTINUED = {"A", "A'"}
 
 # Directed flow definitions
-FLOWS_LDR = [("A", "B"), ("A", "C"), ("B", "D"), ("C", "D")]
-FLOWS_HDR = [("A'", "B'"), ("A'", "C'"), ("B'", "D'"), ("C'", "D'")]
+FLOWS_LDR = [("A", "B"), ("A", "C"), ("B", "D"), ("C", "D"), ("D", "E")]
+FLOWS_HDR = [("A'", "B'"), ("A'", "C'"), ("B'", "D'"), ("C'", "D'"), ("D'", "E'")]
 
 # Manual label offsets (points), one dict per metric pair -- a single fixed
 # (-8, 8) offset for every point caused real overlaps (C/D collide in both
@@ -67,12 +71,12 @@ FLOWS_HDR = [("A'", "B'"), ("A'", "C'"), ("B'", "D'"), ("C'", "D'")]
 # actual rendered bounding boxes, error bars included) against the current
 # results.csv.
 LABEL_OFFSETS_ATE = {
-    "A": (11, 11), "B": (-11, -11), "C": (11, 11), "D": (-11, 11),
-    "A'": (11, -11), "B'": (11, 11), "C'": (11, -11), "D'": (-11, 11),
+    "A": (11, 11), "B": (11, -11), "C": (-11, 11), "D": (11, -11),  "E": (-11, 11),
+    "A'": (11, -11), "B'": (11, -11), "C'": (11, 11), "D'": (11, 11), "E'": (-11, 11),
 }
 LABEL_OFFSETS_SSIM = {
-    "A": (-12, 0), "B": (-12, 0), "C": (12, 0), "D": (0, -16),
-    "A'": (0, -16), "B'": (-16, 0), "C'": (0, 16), "D'": (0, -16),
+    "A": (-12, 0), "B": (-12, 0), "C": (12, 0), "D": (0, -16),  "E": (0, 16),
+    "A'": (0, -16), "B'": (-16, 0), "C'": (0, 16), "D'": (0, -16), "E'": (-16, 0),
 }
 
 
@@ -99,6 +103,7 @@ def compute_points(df):
     points["B"] = scene_aggregate(df, (df.color_space == "srgb") & (df.loss.isna() | (df.loss == "l1")) & (df.use_logexp == True))
     points["C"] = scene_aggregate(df, (df.color_space == "srgb") & (df.loss == "l1_reinhard") & (df.use_logexp == False) & (df.use_ssim_specified == False) & (df.use_grad_weight == False))
     points["D"] = scene_aggregate(df, (df.color_space == "srgb") & (df.loss == "l1_reinhard") & (df.use_logexp == True) & (df.use_ssim_specified == False) & (df.use_grad_weight == False))
+    points["E"] = scene_aggregate(df, (df.color_space == "srgb") & (df.loss == "l1_reinhard") & (df.use_logexp == True) & (df.use_ssim_specified == False) & (df.use_grad_weight == True))
 
     # HDR Constant Reference for A'
     points["A'"] = {
@@ -108,6 +113,8 @@ def compute_points(df):
     points["B'"] = scene_aggregate(df, (df.color_space == "raw") & (df.loss.isna() | (df.loss == "l1")) & (df.use_logexp == True))
     points["C'"] = scene_aggregate(df, (df.color_space == "raw") & (df.loss == "l1_reinhard") & (df.use_logexp == False) & (df.use_perceptual_transform == False) & (df.use_ssim_specified == False) & (df.use_grad_weight == False))
     points["D'"] = scene_aggregate(df, (df.color_space == "raw") & (df.loss == "l1_reinhard") & (df.use_logexp == True) & (df.use_perceptual_transform == False) & (df.use_ssim == False) & (df.use_grad_weight == False))
+    points["E'"] = scene_aggregate(df, (df.color_space == "raw") & (df.loss == "l1_reinhard") & (df.use_logexp == True) & (df.use_perceptual_transform == False) & (df.use_ssim == True) & (df.use_grad_weight == True))
+    
     return points
 
 
@@ -147,13 +154,13 @@ def draw_arrows(ax, points, flows, x_key, y_key, color):
 
 
 def plot_geometry(points, x_key, y_key, xlabel, ylabel, title, out_path, label_offsets):
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(6, 13), dpi=150)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 6), dpi=150)
     fig.patch.set_facecolor(SURFACE)
 
     setup_subplot_axes(ax1, "LDR Configurations", xlabel, ylabel)
     setup_subplot_axes(ax2, "HDR Configurations", xlabel, ylabel)
 
-    ldr_keys, hdr_keys = ["A", "B", "C", "D"], ["A'", "B'", "C'", "D'"]
+    ldr_keys, hdr_keys = ["A", "B", "C", "D", "E"], ["A'", "B'", "C'", "D'", "E'"]
 
     # Render Scatter Points and Error Bars
     for ax, keys in zip([ax1, ax2], [ldr_keys, hdr_keys]):
@@ -180,13 +187,18 @@ def plot_geometry(points, x_key, y_key, xlabel, ylabel, title, out_path, label_o
             )
 
         # Standard Legend Generation
-        handles = [
+        legend_title = "HDR" if ax is ax2 else "LDR"
+        title_handle = Line2D([0], [0], color="none", label=legend_title)
+        handles = [title_handle] + [
             Line2D([0], [0], marker="^" if IS_HDR[k] else "o", linestyle="none",
                    markerfacecolor=SLOTS[k], markeredgecolor=SURFACE, markeredgewidth=1.2,
-                   markersize=9, label=f"{k} — {LABELS[k]}")
+                   markersize=9, label=f"{k}: {LABELS[k]}")
             for k in keys if points[k][x_key] is not None
         ]
-        legend = ax.legend(handles=handles, loc="upper right", frameon=True, fontsize=9, labelcolor=INK_SECONDARY)
+        legend = ax.legend(handles=handles, loc="lower left", frameon=True, fontsize=7, labelcolor=INK_SECONDARY)
+        legend.get_texts()[0].set_fontweight("bold")
+        legend.get_texts()[0].set_color(INK_PRIMARY)
+        legend.get_texts()[0].set_fontsize(8)
         legend.get_frame().set_facecolor(SURFACE)
         legend.get_frame().set_edgecolor(GRIDLINE)
 
@@ -206,9 +218,9 @@ def main():
     
     # Generate Plots
     plot_geometry(points, "ate_mean", "psnr_mean", "ATE RMSE (m)  —  lower is better", "PSNR (dB)  —  higher is better",
-                  "PSNR vs. ATE RMSE (m) across configurations (mean +- std)", OUT_PNG_psnrvsate, LABEL_OFFSETS_ATE)
+                  "PSNR vs. ATE RMSE (m) for configurations (mean +- std across scenes)", OUT_PNG_psnrvsate, LABEL_OFFSETS_ATE)
     plot_geometry(points, "ssim_mean", "lpips_mean", "SSIM  —  higher is better", "LPIPS  —  lower is better",
-                  "LPIPS vs. SSIM across configurations\n(mean +- std)", OUT_PNG_ssimvslpips, LABEL_OFFSETS_SSIM)
+                  "LPIPS vs. SSIM for configurations\n(mean +- std across scenes)", OUT_PNG_ssimvslpips, LABEL_OFFSETS_SSIM)
 
 
 if __name__ == "__main__":

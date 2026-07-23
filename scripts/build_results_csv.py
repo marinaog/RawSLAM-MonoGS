@@ -142,18 +142,18 @@ def build_baseline_rows():
 
 
 def _scan_exp_dirs(scene_dir: Path):
-    """Yield (scene_name, exp_dir) for all run directories under a scene."""
+    """Yield (scene_name, exp_dir) for all run directories directly under a scene.
+
+    Deliberately excludes the "experiments/" subfolder: several of those nested
+    runs happen to share a name with a top-level run (same scene, same base
+    config name) despite being a distinct run with different results, which
+    made results.csv ambiguous -- two rows with an identical experiment_folder.
+    """
     scene = scene_dir.name
     for exp_dir in sorted(scene_dir.iterdir()):
-        if not exp_dir.is_dir():
+        if not exp_dir.is_dir() or exp_dir.name == "experiments":
             continue
-        if exp_dir.name == "experiments":
-            # Also scan runs nested inside the experiments/ subfolder
-            for sub in sorted(exp_dir.iterdir()):
-                if sub.is_dir():
-                    yield scene, sub
-        else:
-            yield scene, exp_dir
+        yield scene, exp_dir
 
 
 def main():

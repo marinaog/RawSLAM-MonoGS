@@ -20,18 +20,15 @@ from gaussian_splatting.utils.graphics_utils import getProjectionMatrix2
 from utils.eval_utils_posteval import raw2normal
 
 def main():
+    scene = "candles"
     paths = [
-        "results/datasets_rawslam/candles_original/candles_raw_loss",
-        "results/datasets_rawslam/candles_original/candles_raw_loss_2",
-        "results/datasets_rawslam/candles_original/candles_raw_loss_3",
-        "results/datasets_rawslam/candles_original/candles_srgb",
-        "results/datasets_rawslam/candles_original/candles_srgb_2",
-        "results/datasets_rawslam/candles_original/candles_srgb_3"
+        f"results/datasets_rawslam/{scene}/{scene}_raw_l1reinhard_logexp",
+        f"results/datasets_rawslam/{scene}/{scene}_srgb_l1reinhard_logexp"
     ]
 
-    scene_base = "candles"
-    output_base = Path("comparison_results")
-    num_frames_to_save = 7
+    scene_base = scene
+    output_base = Path(f"comparison_results/{scene}")
+    num_frames_to_save = 3
 
     # 1. Identify common frames
     common_ids = None
@@ -49,17 +46,23 @@ def main():
     kf_to_save = [kf_list[i] for i in indices]
 
     for path in paths:
-        is_raw = "raw" in path.lower()
         cfg_name = os.path.basename(path)
-        save_dir = output_base / cfg_name
-        save_dir.mkdir(parents=True, exist_ok=True)
-
         result_config_path = os.path.join(path, "config.yml")
         config = load_config(result_config_path if os.path.exists(result_config_path) else f"configs/rgbd/rawslam/{scene_base}.yaml")
+        is_raw = config.get("Dataset", {}).get("raw", False)
+        save_dir = output_base / cfg_name
+        if is_raw:
+            raw_save_dir = save_dir / "raw"
+            srgb_save_dir = save_dir / "srgb"
+            raw_save_dir.mkdir(parents=True, exist_ok=True)
+            srgb_save_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            save_dir.mkdir(parents=True, exist_ok=True)
 
         actual_use_mlp = config.get("pipeline_params", {}).get("use_mlp", False) and "mlp_opt_params" in config
+        actual_use_logexp = config.get("pipeline_params", {}).get("use_logexp", False)
 
-        gaussians = GaussianModel(sh_degree=config["model_params"]["sh_degree"], config=config, raw=is_raw, use_mlp=actual_use_mlp)
+        gaussians = GaussianModel(sh_degree=config["model_params"]["sh_degree"], config=config, raw=is_raw, use_mlp=actual_use_mlp, use_logexp=actual_use_logexp)
         gaussians.load_ply(os.path.join(path, "point_cloud/final/point_cloud.ply"))
 
         if actual_use_mlp:
@@ -110,28 +113,35 @@ def main():
             # --- REPLICATING YOUR TRAINING eval_rendering LOGIC EXACTLY ---
             if is_raw:
                 pred = (image.detach().cpu().numpy().transpose((1, 2, 0)) * 65535).astype(np.uint16)
+
+                # 16-bit HDR raw version (same as renders_raw in eval_rendering)
+                pred_raw = cv2.cvtColor(pred, cv2.COLOR_RGB2BGR)
+                cv2.imwrite(str(raw_save_dir / f"{fid:05d}.png"), pred_raw)
+
+                # 8-bit tonemapped sRGB version (same as renders in eval_rendering)
                 final_img = (raw2normal(pred.astype(np.uint16)) * 255).astype(np.uint8)
+                final_img = cv2.cvtColor(final_img, cv2.COLOR_BGR2RGB)
+                cv2.imwrite(str(srgb_save_dir / f"{fid:05d}.png"), final_img)
             else:
                 final_img = (image.detach().cpu().numpy().transpose((1, 2, 0)) * 255).astype(np.uint8)
-
-            final_img = cv2.cvtColor(final_img, cv2.COLOR_BGR2RGB)
-            # Save via OpenCV
-            cv2.imwrite(str(save_dir / f"{fid:05d}.png"), final_img)
+                final_img = cv2.cvtColor(final_img, cv2.COLOR_BGR2RGB)
+                cv2.imwrite(str(save_dir / f"{fid:05d}.png"), final_img)
 
     # 3. Grid Generation
-    grid_dir = output_base / "grids"
+    grid_dir = output_base 
     grid_dir.mkdir(exist_ok=True)
     for fid in kf_to_save:
         imgs = []
         for p in paths:
             f_n = os.path.basename(p)
-            img_p = output_base / f_n / f"{fid:05d}.png"
+            p_is_raw = "raw" in p.lower()
+            img_p = (output_base / f_n / "srgb" if p_is_raw else output_base / f_n) / f"{fid:05d}.png"
             if img_p.exists():
                 tmp = cv2.imread(str(img_p))
                 cv2.putText(tmp, f_n, (10, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
                 imgs.append(tmp)
-        if len(imgs) == 6:
-            cv2.imwrite(str(grid_dir / f"grid_{fid:05d}.png"), np.vstack([np.hstack(imgs[:3]), np.hstack(imgs[3:])]))
+        if len(imgs) == len(paths):
+            cv2.imwrite(str(grid_dir / f"grid_{fid:05d}.png"), np.hstack(imgs))
 
 if __name__ == "__main__":
     main()
