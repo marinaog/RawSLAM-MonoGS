@@ -307,7 +307,11 @@ if __name__ == "__main__":
                 if not config["Training"].get("use_ssim", True):
                     suffix += f"_ssimFalse"
 
-            save_dir_base = os.path.join(base_results_dir, f"{dataset_group}/{scene_name}/{scene_name}{suffix}")
+            if config["Dataset"].get("short", None):
+                save_dir_base = os.path.join(base_results_dir, f"{dataset_group}/{scene_name}/short_{config['Dataset']['short'][0]}_{config['Dataset']['short'][1]}{scene_name}{suffix}")
+            else: 
+                save_dir_base = os.path.join(base_results_dir, f"{dataset_group}/{scene_name}/{scene_name}{suffix}")
+            
 
             save_dir = save_dir_base
             version = 2

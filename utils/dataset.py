@@ -9,6 +9,7 @@ import trimesh
 from PIL import Image
 
 from gaussian_splatting.utils.graphics_utils import focal2fov
+from utils.colmap_utils import qvec2rotmat, read_cameras_binary, read_images_binary
 
 try:
     import pyrealsense2 as rs
@@ -123,9 +124,10 @@ class TUMParser:
 
 
 class RawSLAMParser:
-    def __init__(self, input_folder, raw):
+    def __init__(self, input_folder, raw, short=None):
         self.raw = raw
         self.input_folder = input_folder
+        self.short = short
         self.load_poses(self.input_folder, frame_rate=32)
         self.get_filepaths()
         self.n_img = len(self.color_paths)
@@ -155,8 +157,11 @@ class RawSLAMParser:
             print("No gt file found in ", datapath)
 
         pose_data = self.parse_list(pose_list, skiprows=1)
+        if self.short:
+            frame_ids = pose_data[:, 0].astype(np.float64)
+            mask = (frame_ids >= self.short[0]) & (frame_ids <= self.short[1])
+            pose_data = pose_data[mask]
         pose_vecs = pose_data[:, 2:].astype(np.float64)
-
         self.poses = []
         for pose in pose_vecs:
             c2w = self.pose_matrix_from_quaternion(pose)
@@ -175,12 +180,64 @@ class RawSLAMParser:
 
         depth_list = os.path.join(self.input_folder, 'depth')
 
+        frame_lines = poses_lines[1:]
+        if self.short:
+            frame_lines = [
+                line for line in frame_lines
+                if self.short[0] <= float(line.strip().split()[0]) <= self.short[1]
+            ]
+
         self.color_paths, self.depth_paths = [], []
-        for line in poses_lines[1:]:
+        for line in frame_lines:
             frame_name = line.strip().split()[0]
             frame_name += '.png'
             self.color_paths += [os.path.join(image_list, frame_name)]
             self.depth_paths += [os.path.join(depth_list, frame_name)]
+
+class RawNeRFParser:
+    """
+    Loads poses from a COLMAP sparse reconstruction (sparse/0/{cameras,images}.bin),
+    not from datasets/rawnerf/scenes/<scene>/poses_bounds.npy. That file is LLFF-style
+    (recentered, down/right/back axes, single averaged focal, no distortion) and is not
+    compatible with the per-frame OpenCV-convention poses the rest of this codebase uses.
+    COLMAP's qvec/tvec already store world-to-camera, matching self.poses elsewhere here.
+    """
+
+    def __init__(self, input_folder, raw):
+        self.raw = raw
+        self.input_folder = input_folder
+        self.load_poses(self.input_folder)
+        self.get_filepaths()
+        self.n_img = len(self.color_paths)
+
+    def load_poses(self, datapath):
+        sparse_dir = os.path.join(datapath, "sparse", "0")
+        cameras = read_cameras_binary(os.path.join(sparse_dir, "cameras.bin"))
+        images = read_images_binary(os.path.join(sparse_dir, "images.bin"))
+
+        if len(cameras) != 1:
+            raise ValueError(
+                f"Expected a single shared COLMAP camera in {sparse_dir}, found {len(cameras)}"
+            )
+
+        # Sort by filename so frame order matches the sorted PNGs produced by extract_rawnerf.py.
+        sorted_images = sorted(images.values(), key=lambda img: img.name)
+
+        self.image_names = [os.path.splitext(img.name)[0] for img in sorted_images]
+        self.poses = []
+        for img in sorted_images:
+            w2c = np.eye(4)
+            w2c[:3, :3] = qvec2rotmat(img.qvec)
+            w2c[:3, 3] = img.tvec
+            self.poses.append(w2c)
+
+    def get_filepaths(self):
+        image_folder = "raw_linear_sRGB" if self.raw else "sRGB"
+        color_dir = os.path.join(self.input_folder, image_folder)
+        self.color_paths = [
+            os.path.join(color_dir, name + ".png") for name in self.image_names
+        ]
+
 
 class EuRoCParser:
     def __init__(self, input_folder, start_idx=0):
@@ -285,6 +342,7 @@ class MonocularDataset(BaseDataset):
         self.raw = False
         if 'raw' in config['Dataset'].keys() and config['Dataset']['raw']:
             self.raw = True
+        self.short = config['Dataset'].get('short', None)
         # distortion parameters — must be computed at original resolution
         self.disorted = calibration["distorted"]
         self.dist_coeffs = np.array(
@@ -373,11 +431,12 @@ class MonocularDataset(BaseDataset):
                 (self.desired_width, self.desired_height),
                 interpolation = cv2.INTER_LINEAR,
             )
-            depth = cv2.resize(
-                depth.astype(float),
-                (self.desired_width, self.desired_height),
-                interpolation = cv2.INTER_NEAREST,
-            )
+            if depth is not None:
+                depth = cv2.resize(
+                    depth.astype(float),
+                    (self.desired_width, self.desired_height),
+                    interpolation = cv2.INTER_NEAREST,
+                )
 
         if self.raw:
             image = (
@@ -540,10 +599,20 @@ class RawSLAMDataset(MonocularDataset):
         super().__init__(args, path, config)
         dataset_path = config["Dataset"]["dataset_path"]
 
-        parser = RawSLAMParser(dataset_path, self.raw)
+        parser = RawSLAMParser(dataset_path, self.raw, self.short)
         self.num_imgs = parser.n_img
         self.color_paths = parser.color_paths
         self.depth_paths = parser.depth_paths
+        self.poses = parser.poses
+
+class RawNeRFDataset(MonocularDataset):
+    def __init__(self, args, path, config):
+        super().__init__(args, path, config)
+        dataset_path = config["Dataset"]["dataset_path"]
+
+        parser = RawNeRFParser(dataset_path, self.raw)
+        self.num_imgs = parser.n_img
+        self.color_paths = parser.color_paths
         self.poses = parser.poses
 
 
@@ -658,6 +727,8 @@ def load_dataset(args, path, config):
         return ReplicaDataset(args, path, config)
     elif config["Dataset"]["type"] == "rawslam":
         return RawSLAMDataset(args, path, config)
+    elif config["Dataset"]["type"] == "rawnerf":
+        return RawNeRFDataset(args, path, config)
     elif config["Dataset"]["type"] == "euroc":
         return EurocDataset(args, path, config)
     elif config["Dataset"]["type"] == "realsense":

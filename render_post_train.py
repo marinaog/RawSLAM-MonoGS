@@ -18,38 +18,56 @@ from gaussian_splatting.utils.graphics_utils import getProjectionMatrix2
 
 # --- Correct import for your specific raw2normal function ---
 from utils.eval_utils_posteval import raw2normal
+from best import CONFIGS, DATASETS_DIR, find_best_run, suffix_for_run_index
 
-def main():
-    scene = "candles"
+def main(scene, rawnum, ldrnum, baseline, short_range=None):
+    #paths = [
+    #    f"results/datasets_rawslam/{scene}/{scene}_{CONFIGS['raw']}{rawnum}",
+    #    f"results/datasets_rawslam/{scene}/{scene}_{CONFIGS['srgb']}{ldrnum}",
+    #    f"results/datasets_rawslam/{scene}/{scene}_{CONFIGS['baseline']}{baseline}",
+    #]
+    # slam.py names short-run dirs "short_{start}_{end}{scene}_..." (slam.py:311),
+    # not "short_{scene}_...", so that prefix must be reconstructed here too.
+    short_prefix = f"short_{short_range[0]}_{short_range[1]}" if short_range else ""
     paths = [
-        f"results/datasets_rawslam/{scene}/{scene}_raw_l1reinhard_logexp",
-        f"results/datasets_rawslam/{scene}/{scene}_srgb_l1reinhard_logexp"
+        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_raw_l1reinhard_logexp_max_grad_weight_ssimTrue_2",
+        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_srgb_l1reinhard_logexp_max_grad_weight_3",
+#        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_srgb_l1",
     ]
-
     scene_base = scene
     output_base = Path(f"comparison_results/{scene}")
-    num_frames_to_save = 3
+    num_frames_to_save = 5
 
     # 1. Identify common frames
     common_ids = None
     for p in paths:
         traj_path = os.path.join(p, "plot/trj_final.json")
-        if not os.path.exists(traj_path): continue
+        if not os.path.exists(traj_path):
+            print(f"Missing trajectory file, skipping: {traj_path}")
+            continue
         with open(traj_path, 'r') as f:
             data = json.load(f)
             ids = set(data['trj_id'])
             common_ids = ids if common_ids is None else common_ids.intersection(ids)
 
-    if not common_ids: return
+    if not common_ids:
+        print(f"No common keyframes found across paths for scene '{scene}', aborting: {paths}")
+        return
     kf_list = sorted(list(common_ids))
     indices = np.unique(np.linspace(0, len(kf_list) - 1, num_frames_to_save, dtype=int))
     kf_to_save = [kf_list[i] for i in indices]
+
+    gt_dir = output_base / "gt"
+    gt_dir.mkdir(parents=True, exist_ok=True)
+    gt_saved = False
+    path_is_raw = {}
 
     for path in paths:
         cfg_name = os.path.basename(path)
         result_config_path = os.path.join(path, "config.yml")
         config = load_config(result_config_path if os.path.exists(result_config_path) else f"configs/rgbd/rawslam/{scene_base}.yaml")
         is_raw = config.get("Dataset", {}).get("raw", False)
+        path_is_raw[path] = is_raw
         save_dir = output_base / cfg_name
         if is_raw:
             raw_save_dir = save_dir / "raw"
@@ -76,6 +94,21 @@ def main():
 
         with open(os.path.join(path, "plot/trj_final.json"), 'r') as f:
             traj_data = json.load(f)
+
+        # Ground truth is only saved once, from the srgb (non-raw) config's dataset,
+        # since that's the camera's true sRGB output rather than a raw2normal approximation.
+        # The dataset's color_paths are named after the actual capture frame number from
+        # groundtruth.txt (fid + the sequence's first frame number), not the plain fid used
+        # for the render filenames, so we take the filename straight from color_paths.
+        if not is_raw and not gt_saved:
+            print(f"Saving ground truth for: {scene_base}")
+            for fid in kf_to_save:
+                gt_image, _, _ = dataset[fid]
+                gt = (gt_image.cpu().numpy().transpose((1, 2, 0)) * 255).astype(np.uint8)
+                gt = cv2.cvtColor(gt, cv2.COLOR_BGR2RGB)
+                frame_name = os.path.splitext(os.path.basename(dataset.color_paths[fid]))[0]
+                cv2.imwrite(str(gt_dir / f"{frame_name}.png"), gt)
+            gt_saved = True
 
         alpha_threshold = 1.0 / 65535.0 if is_raw else 1.0 / 255.0
         print(f"Rendering: {cfg_name}")
@@ -134,7 +167,7 @@ def main():
         imgs = []
         for p in paths:
             f_n = os.path.basename(p)
-            p_is_raw = "raw" in p.lower()
+            p_is_raw = path_is_raw[p]
             img_p = (output_base / f_n / "srgb" if p_is_raw else output_base / f_n) / f"{fid:05d}.png"
             if img_p.exists():
                 tmp = cv2.imread(str(img_p))
@@ -144,4 +177,25 @@ def main():
             cv2.imwrite(str(grid_dir / f"grid_{fid:05d}.png"), np.hstack(imgs))
 
 if __name__ == "__main__":
-    main()
+    scenes = [
+        "bottles", "boxes", "cabin", "candles", "christmas",
+        "coat_rack", "coffee", "kitchen", "nerdy_robot", "small_city",
+    ]
+    main("candles", 2, 2, 0, short_range=(1063, 1208))
+    #for scene in scenes:
+    #    scene_dir = DATASETS_DIR / scene
+    #    suffixes = {}
+    #    missing = []
+    #    for label, base_config in CONFIGS.items():
+    #        best = find_best_run(scene, base_config, scene_dir)
+    #        if best is None:
+    #            missing.append(label)
+    #            continue
+    #        run_index, _ = best
+    #        suffixes[label] = suffix_for_run_index(run_index)
+#
+    #    if missing:
+    #        print(f"Skipping {scene}: no runs found for {missing}")
+    #        continue
+#
+    #    main(scene, suffixes["raw"], suffixes["srgb"], suffixes["baseline"])

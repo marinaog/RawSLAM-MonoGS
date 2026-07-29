@@ -21,6 +21,7 @@ from gaussian_splatting.utils.image_utils import psnr
 from gaussian_splatting.utils.loss_utils import ssim
 from gaussian_splatting.utils.system_utils import mkdir_p
 from utils.logging_utils import Log
+from utils.raw_tonemap import raw2normal as _raw2normal
 from pathlib import Path
 from PIL import Image
 
@@ -119,34 +120,7 @@ def eval_ate(frames, kf_ids, save_dir, iterations, final=False, monocular=False)
     return ate
 
 def raw2normal(img, is_torch=False):
-    if is_torch:
-        bright_factor = 0.98 / torch.quantile(img, 0.99)
-        img = torch.clamp(img * bright_factor, 0.0, 1.0)
-
-        gamma = 2.4
-        slope = 12.92
-        threshold = 0.04045 / slope
-
-        out = torch.zeros_like(img)
-        low = img <= threshold
-        high = img > threshold
-
-        out[low] = img[low] * slope
-        out[high] = 1.055 * torch.pow(img[high], 1.0 / gamma) - 0.055
-
-    else:
-        bright_factor = 0.98 / (np.percentile(img, 99) + 1e-6)
-        img = np.clip(img * bright_factor, 0, 1)
-
-        gamma = 2.4
-        slope = 12.92
-        threshold = (0.04045 / slope)
-        low = img <= threshold
-        high = img > threshold
-        out = np.zeros_like(img)
-        out[low] = img[low] * slope
-        out[high] = 1.055 * (img[high] ** (1/gamma)) - 0.055
-    return out
+    return _raw2normal(img, percentile=97.0, is_torch=is_torch)
 
 def eval_rendering(
     frames,

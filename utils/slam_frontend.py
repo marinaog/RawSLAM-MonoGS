@@ -95,16 +95,25 @@ class FrontEnd(mp.Process):
                     median_depth, std, valid_mask = get_median_depth(
                         depth, opacity, mask=valid_rgb, return_std=True
                     )
-                    invalid_depth_mask = torch.logical_or(
-                        depth > median_depth + std, depth < median_depth - std
-                    )
-                    invalid_depth_mask = torch.logical_or(
-                        invalid_depth_mask, ~valid_mask
-                    )
-                    depth[invalid_depth_mask] = median_depth
-                    initial_depth = depth + torch.randn_like(depth) * torch.where(
-                        invalid_depth_mask, std * 0.5, std * 0.2
-                    )
+                    # std() is the unbiased (N-1) estimator: with 0 or 1 valid pixels
+                    # (a keyframe with only a sliver of overlap with the still-partial
+                    # map) it's undefined and returns NaN, which torch.where below would
+                    # otherwise broadcast into every pixel's noise term, NaN-ing out the
+                    # entire depth map even though a real (if tiny) depth signal existed.
+                    if valid_mask.count_nonzero() < 2 or not torch.isfinite(std):
+                        initial_depth = 2 * torch.ones_like(depth)
+                        initial_depth += torch.randn_like(initial_depth) * 0.3
+                    else:
+                        invalid_depth_mask = torch.logical_or(
+                            depth > median_depth + std, depth < median_depth - std
+                        )
+                        invalid_depth_mask = torch.logical_or(
+                            invalid_depth_mask, ~valid_mask
+                        )
+                        depth[invalid_depth_mask] = median_depth
+                        initial_depth = depth + torch.randn_like(depth) * torch.where(
+                            invalid_depth_mask, std * 0.5, std * 0.2
+                        )
 
                 initial_depth[~valid_rgb] = 0
             return initial_depth.cpu().numpy()[0]
@@ -288,7 +297,12 @@ class FrontEnd(mp.Process):
                 else 0.4
             )
             if not self.initialized:
-                cut_off = 0.4
+                # NOTE: this used to unconditionally force cut_off=0.4 here regardless
+                # of the configured kf_cutoff, so datasets with genuinely low inter-
+                # keyframe overlap (sparse, wide-baseline captures) could never lower
+                # this threshold to get past initialization. Only fall back to 0.4 when
+                # kf_cutoff wasn't explicitly configured.
+                cut_off = self.config["Training"].get("kf_cutoff", 0.4)
             if point_ratio_2 <= cut_off:
                 to_remove.append(kf_idx)
 
@@ -459,7 +473,12 @@ class FrontEnd(mp.Process):
                 
             if create_kf:
                 self.current_window, removed = self.add_to_window(cur_frame_idx, curr_visibility, self.occ_aware_visibility, self.current_window)
-                if self.monocular and not self.initialized and removed is not None:
+                # This reset exists to recover from tracking failure (bad estimated
+                # poses corrupting the map). With use_gt_poses, poses are always exactly
+                # correct, so there's no failure to recover from here — a low-overlap
+                # keyframe just means genuinely new, not-yet-reconstructed content (the
+                # normal case for a sparse, wide-baseline capture), not a broken map.
+                if self.monocular and not self.initialized and removed is not None and not self.use_gt_poses:
                     self.reset = True
                     Log("Keyframes lacks sufficient overlap to initialize the map, resetting.")
                     continue

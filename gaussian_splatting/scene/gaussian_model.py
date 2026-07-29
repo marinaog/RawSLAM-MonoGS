@@ -202,7 +202,21 @@ class GaussianModel:
             extrinsic=W2C,
             project_valid_depth_only=True,
         )
-        pcd_tmp = pcd_tmp.random_down_sample(1.0 / downsample_factor)
+        n_valid = len(pcd_tmp.points)
+        if n_valid == 0:
+            # No valid depth pixels at all for this keyframe (e.g. the current map has
+            # ~no visibility/overlap at this viewpoint, so opacity/depth are invalid
+            # everywhere). Fail loudly here instead of feeding an empty point cloud into
+            # distCUDA2, where it surfaces as an opaque "invalid configuration" CUDA error.
+            raise RuntimeError(
+                f"create_pcd_from_image_and_depth: 0 valid depth pixels for keyframe "
+                f"(cam.uid={cam.uid}, init={init}). The current Gaussian map likely has "
+                "no overlap with this viewpoint."
+            )
+        # Guard against random_down_sample rounding a small-but-nonzero point count down
+        # to 0 (e.g. downsample_factor=128 with only a few hundred valid points).
+        sample_ratio = max(1.0 / downsample_factor, 1.0 / n_valid)
+        pcd_tmp = pcd_tmp.random_down_sample(sample_ratio)
         new_xyz = np.asarray(pcd_tmp.points)
         if self.raw:
             pts_view = (W2C[:3, :3] @ new_xyz.T + W2C[:3, 3:4]).T
