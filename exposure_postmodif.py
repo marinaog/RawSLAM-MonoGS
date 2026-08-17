@@ -132,14 +132,14 @@ def save_demo_1_exposure_grid(scene, num, hdr_img, ldr_img, output_dir="visualiz
         hdr_exposed = np.clip(hdr_img * multiplier, 0.0, 1.0)
 
         axes[0, col].imshow(cv2.cvtColor(ldr_exposed, cv2.COLOR_BGR2RGB))
-        axes[0, col].set_title(f"LDR\nExposure: {multiplier:.2f}x")
+        axes[0, col].set_title(f"LDR\nExposure: {multiplier:.2f}x", fontsize=22)
         axes[0, col].axis("off")
 
         axes[1, col].imshow(cv2.cvtColor(hdr_exposed, cv2.COLOR_BGR2RGB))
-        axes[1, col].set_title(f"HDR\nExposure: {multiplier:.2f}x")
+        axes[1, col].set_title(f"HDR\nExposure: {multiplier:.2f}x", fontsize=22)
         axes[1, col].axis("off")
 
-    fig.suptitle("Exposure Variation Comparison (LDR vs HDR)", fontsize=20)
+    #fig.suptitle("Exposure Variation Comparison (LDR vs HDR)", fontsize=20)
     fig.tight_layout()
 
     out_path = os.path.join(output_dir, name)
