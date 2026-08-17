@@ -19,7 +19,7 @@ from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 
 import wandb
 from gaussian_splatting.gaussian_renderer import render
-from gaussian_splatting.utils.image_utils import psnr
+from gaussian_splatting.utils.image_utils import psnr, psnr_mu
 from gaussian_splatting.utils.loss_utils import ssim
 from gaussian_splatting.utils.system_utils import mkdir_p
 from utils.logging_utils import Log
@@ -146,6 +146,7 @@ def eval_rendering(
     alpha_threshold = 1.0 / 65535.0 if raw else 1.0 / 255.0
     if raw:
         psnr_array_raw = []
+        psnr_mu_array = []
         (save_dir / "renders/renders_raw" / iteration).mkdir(parents=True, exist_ok=True)
         (save_dir / "renders/gt_raw" / iteration).mkdir(parents=True, exist_ok=True)
 
@@ -175,6 +176,10 @@ def eval_rendering(
             # Compute PSNR in RAW (linear) space.
             psnr_raw_score = psnr((image[mask]).unsqueeze(0), (gt_image[mask]).unsqueeze(0))
             psnr_array_raw.append(psnr_raw_score.item())
+
+            # PSNR-mu: mu-law tonemapped PSNR on the linear HDR values.
+            psnr_mu_score = psnr_mu((image[mask]).unsqueeze(0), (gt_image[mask]).unsqueeze(0))
+            psnr_mu_array.append(psnr_mu_score.item())
 
             # Save RAW images
             gt_raw = cv2.cvtColor(gt, cv2.COLOR_RGB2BGR)
@@ -221,9 +226,11 @@ def eval_rendering(
 
     if raw:
         output["mean_psnr_raw"] = float(np.mean(psnr_array_raw))
+        output["mean_psnr_mu"] = float(np.mean(psnr_mu_array))
         wandb.log({"frame_idx": latest_frame_idx, "PSNR_raw": float(np.mean(psnr_array_raw))})
+        wandb.log({"frame_idx": latest_frame_idx, "PSNR_mu": float(np.mean(psnr_mu_array))})
         Log(
-            f'mean psnr_raw: {output["mean_psnr_raw"]}, mean psnr: {output["mean_psnr"]}, ssim: {output["mean_ssim"]}, lpips: {output["mean_lpips"]}',
+            f'mean psnr_raw: {output["mean_psnr_raw"]}, mean psnr_mu: {output["mean_psnr_mu"]}, mean psnr: {output["mean_psnr"]}, ssim: {output["mean_ssim"]}, lpips: {output["mean_lpips"]}',
             tag="Eval",
         )
     else:

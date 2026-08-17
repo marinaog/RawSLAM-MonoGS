@@ -137,6 +137,7 @@ def build_baseline_rows():
                 "ssim": ssim,
                 "lpips": lpips,
                 "psnr_raw": "",
+                "psnr_mu": "",
             })
     return rows
 
@@ -208,6 +209,7 @@ def main():
                 "ssim": recon.get("mean_ssim", ""),
                 "lpips": recon.get("mean_lpips", ""),
                 "psnr_raw": recon.get("mean_psnr_raw", ""),
+                "psnr_mu": recon.get("mean_psnr_mu", ""),
             })
 
     rows.extend(build_baseline_rows())
@@ -216,7 +218,7 @@ def main():
         "scene", "base_config", "run_index", "experiment_folder",
         "color_space", "loss", "use_logexp", "use_perceptual_transform",
         "use_grad_weight", "grad_weight_type", "use_ssim_specified", "use_ssim",
-        "use_mlp", "feature_lr", "ate_rmse", "psnr", "ssim", "lpips", "psnr_raw",
+        "use_mlp", "feature_lr", "ate_rmse", "psnr", "ssim", "lpips", "psnr_raw", "psnr_mu",
     ]
 
     rows.sort(key=lambda r: (r["scene"], r["base_config"], r["run_index"]))

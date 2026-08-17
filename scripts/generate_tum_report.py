@@ -14,6 +14,9 @@ each run's config.yml into one of two groups:
 Writes a LaTeX table (ATE RMSE in cm, one column per scene plus a Mean
 column) to:
     results/table_tum.txt
+Writes a second LaTeX table (rendering metrics -- PSNR/SSIM/LPIPS, one row per
+(scene, config) pair, scene spanning its two config rows via \\multirow) to:
+    results/table_rend_tum.txt
 
 Usage:
     python scripts/generate_tum_report.py
@@ -27,6 +30,7 @@ import yaml
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATASETS_DIR = os.path.join(ROOT, "results", "datasets_tum")
 TABLE_TXT = os.path.join(ROOT, "results", "table_tum.txt")
+TABLE_REND_TXT = os.path.join(ROOT, "results", "table_rend_tum.txt")
 
 CONFIGS = ["baseline", "logparam_reinhard"]
 CONFIG_LABELS = {
@@ -105,10 +109,14 @@ def collect_runs(scenes):
             if os.path.exists(ate_path):
                 with open(ate_path) as f:
                     ate_rmse = float(f.read().strip())
+            recon = load_json(os.path.join(exp_dir, "psnr", "after_opt", "final_result.json"))
             rows.append({
                 "scene": scene,
                 "group": group,
                 "ate_rmse_cm": ate_rmse * 100 if ate_rmse is not None else None,
+                "psnr": recon.get("mean_psnr"),
+                "ssim": recon.get("mean_ssim"),
+                "lpips": recon.get("mean_lpips"),
             })
     return pd.DataFrame(rows)
 
@@ -127,8 +135,25 @@ def aggregate(df, scenes):
     return results
 
 
-def fmt(val):
-    return f"{val:.2f}" if val is not None else "---"
+def aggregate_rend(df, scenes):
+    """Like aggregate(), but for the rendering metrics (PSNR/SSIM/LPIPS) instead
+    of ATE -- kept separate so it doesn't disturb aggregate()'s existing shape
+    (scalar per scene, plus a "mean" key) that build_latex_table()/table_tum.txt
+    already rely on."""
+    results = {}
+    for group in CONFIGS:
+        sub_group = df[df.group == group]
+        row = {}
+        for scene in scenes:
+            s = sub_group[sub_group.scene == scene]
+            row[scene] = {field: s[field].dropna().mean() if len(s[field].dropna()) else None
+                          for field in ("psnr", "ssim", "lpips")}
+        results[group] = row
+    return results
+
+
+def fmt(val, decimals=2):
+    return f"{val:.{decimals}f}" if val is not None else "---"
 
 
 def scene_latex_label(scene_label):
@@ -160,6 +185,33 @@ def build_latex_table(results, scenes, scene_labels):
     return "\n".join(lines) + "\n"
 
 
+def build_rend_latex_table(rend_results, scenes, scene_labels):
+    lines = [
+        r"% Requires \usepackage{multirow} (for \multirow) in the preamble.",
+        r"\begin{table}[t]",
+        r"\centering",
+        r"\begin{tabular}{llccc}",
+        r"\toprule",
+        r"Scene & Config & PSNR $\uparrow$ & SSIM $\uparrow$ & LPIPS $\downarrow$ \\ \midrule",
+    ]
+    for i, scene in enumerate(scenes):
+        for j, group in enumerate(CONFIGS):
+            row = rend_results[group][scene]
+            label_cell = r"\multirow{2}{*}{%s}" % scene_latex_label(scene_labels[scene]) if j == 0 else ""
+            cells = [fmt(row["psnr"], 2), fmt(row["ssim"], 3), fmt(row["lpips"], 3)]
+            lines.append(label_cell + " & " + CONFIG_LABELS[group] + " & " + " & ".join(cells) + r" \\")
+        if i < len(scenes) - 1:
+            lines.append(r"\cmidrule(l){1-5}")
+    lines += [
+        r"\bottomrule",
+        r"\end{tabular}",
+        r"\caption{Rendering metrics on TUM RGB-D: Baseline vs. Ours (log-reparam. + L1-Reinhard). Both are LDR.}",
+        r"\label{tab:rend_tum}",
+        r"\end{table}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def main():
     scenes = sorted(
         d for d in os.listdir(DATASETS_DIR) if os.path.isdir(os.path.join(DATASETS_DIR, d))
@@ -175,6 +227,15 @@ def main():
 
     print(text)
     print(f"Wrote {TABLE_TXT}")
+
+    rend_results = aggregate_rend(df, scenes)
+    rend_text = build_rend_latex_table(rend_results, scenes, scene_labels)
+
+    with open(TABLE_REND_TXT, "w") as f:
+        f.write(rend_text)
+
+    print(rend_text)
+    print(f"Wrote {TABLE_REND_TXT}")
 
 
 if __name__ == "__main__":

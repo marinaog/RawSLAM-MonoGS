@@ -467,7 +467,24 @@ class GaussianModel:
         mlp_path = os.path.join(model_path, "color_mlp.pth")
         if os.path.exists(mlp_path):
             checkpoint = torch.load(mlp_path)
-            self.color_mlp.load_state_dict(checkpoint)
+            result = self.color_mlp.load_state_dict(checkpoint, strict=False)
+            # Legacy checkpoints predate TinyColorMLP's final_bias buffer/parameter
+            # (utils/color_mlp_arch.py), so old saves are missing that one key. Every
+            # config in this repo sets final_bias: ~ (None), which makes it a zero
+            # buffer (see TinyColorMLP.__init__) -- leaving it at its freshly
+            # initialized value reproduces the old (bias-less) forward pass exactly,
+            # so it's safe to accept as the *only* tolerated mismatch. Anything else
+            # (unexpected keys, or missing keys beyond final_bias) means the
+            # checkpoint doesn't actually match this architecture -- fail loudly
+            # instead of silently loading a wrong/partial model.
+            tolerated_missing = {"final_bias"}
+            unexplained_missing = set(result.missing_keys) - tolerated_missing
+            if unexplained_missing or result.unexpected_keys:
+                raise RuntimeError(
+                    f"Incompatible color_mlp checkpoint at {mlp_path}: "
+                    f"missing_keys={sorted(unexplained_missing)}, "
+                    f"unexpected_keys={sorted(result.unexpected_keys)}"
+                )
             self.color_mlp.cuda()
             self.color_mlp.eval()
             print(f"  > Loaded MLP weights from {mlp_path}")

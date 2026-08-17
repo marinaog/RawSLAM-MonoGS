@@ -17,7 +17,7 @@ from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 from tqdm import tqdm
 import wandb
 from gaussian_splatting.gaussian_renderer import render
-from gaussian_splatting.utils.image_utils import psnr
+from gaussian_splatting.utils.image_utils import psnr, psnr_mu
 from gaussian_splatting.utils.loss_utils import ssim
 from gaussian_splatting.utils.system_utils import mkdir_p
 from utils.logging_utils import Log
@@ -270,6 +270,7 @@ def eval_rendering_both(
     alpha_threshold = 1.0 / 65535.0 if raw else 1.0 / 255.0
     if raw:
         psnr_array_raw = []
+        psnr_mu_array = []
         (save_dir / "renders/renders_raw").mkdir(parents=True, exist_ok=True)
         (save_dir / "renders/gt_raw").mkdir(parents=True, exist_ok=True)
 
@@ -286,7 +287,8 @@ def eval_rendering_both(
 
         render_pkg = render(frame, gaussians, pipe, background, alpha_threshold=alpha_threshold)
         depth = render_pkg["depth"]
-        gt_depth = torch.from_numpy(frame.depth).to(depth.device)
+        # depth is [1, H, W]; match that shape so the mask/subtraction broadcast correctly.
+        gt_depth = torch.from_numpy(frame.depth).to(depth.device).unsqueeze(0)
         # H-3: Mask invalid GT depth pixels so unobserved regions don't inflate the metric.
         valid_depth_mask = gt_depth > 0.01
         if valid_depth_mask.any():
@@ -308,6 +310,10 @@ def eval_rendering_both(
             psnr_raw_score = psnr((image[mask]).unsqueeze(0), (gt_image[mask]).unsqueeze(0))
             psnr_array_raw.append(psnr_raw_score.item())
             # H-4/L-2: ssim_raw removed — not a valid perceptual metric on linear HDR data.
+
+            # PSNR-mu: mu-law tonemapped PSNR on the linear HDR values.
+            psnr_mu_score = psnr_mu((image[mask]).unsqueeze(0), (gt_image[mask]).unsqueeze(0))
+            psnr_mu_array.append(psnr_mu_score.item())
 
             # Save RAW images
             gt_raw = cv2.cvtColor(gt, cv2.COLOR_RGB2BGR)
@@ -352,8 +358,9 @@ def eval_rendering_both(
 
     if raw:
         output["mean_psnr_raw"] = float(np.mean(psnr_array_raw))
+        output["mean_psnr_mu"] = float(np.mean(psnr_mu_array))
         Log(
-            f'depth_l1: {output["depth_l1"]}, mean psnr_raw: {output["mean_psnr_raw"]}, mean psnr: {output["mean_psnr"]}, ssim: {output["mean_ssim"]}, lpips: {output["mean_lpips"]}',
+            f'depth_l1: {output["depth_l1"]}, mean psnr_raw: {output["mean_psnr_raw"]}, mean psnr_mu: {output["mean_psnr_mu"]}, mean psnr: {output["mean_psnr"]}, ssim: {output["mean_ssim"]}, lpips: {output["mean_lpips"]}',
             tag="Eval",
         )
     else:
