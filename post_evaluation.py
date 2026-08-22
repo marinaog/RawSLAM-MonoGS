@@ -7,17 +7,32 @@ from munch import munchify
 
 from utils.config_utils import load_config
 from utils.dataset import load_dataset
-from utils.eval_utils import eval_rendering
+from utils.eval_utils_posteval import eval_rendering_both
 from gaussian_splatting.scene.gaussian_model import GaussianModel
 from utils.camera_utils import Camera
 from gaussian_splatting.utils.graphics_utils import getProjectionMatrix2
 import os
+import glob
 import json
+import sys
 import numpy as np
 from tqdm import tqdm
 import argparse
 
 import utils.color_mlp_arch
+
+def _find_scene(name):
+    # scene = name.split("_")[0] breaks for slam.py's short-run naming
+    # ("short_{start}_{end}{scene}_..." -- see slam.py's save_dir_base, e.g.
+    # "short_1063_1208candles_raw_..."), where the scene name isn't the first
+    # underscore-delimited token. Look up the actual parent directory instead of
+    # parsing the name.
+    matches = glob.glob(f"results/datasets_rawslam/*/{name}")
+    if len(matches) == 1:
+        return os.path.basename(os.path.dirname(matches[0]))
+    if len(matches) > 1:
+        raise RuntimeError(f"Ambiguous run name '{name}': found under multiple scenes: {matches}")
+    raise FileNotFoundError(f"No results/datasets_rawslam/<scene>/{name} directory found")
 
 def _fix_mlp_feature_layout_if_needed(gaussians):
     """Post-eval compatibility fix for legacy saved MLP feature layouts."""
@@ -41,14 +56,6 @@ def _get_model_root_from_ply(ply_path):
     # .../<run_dir>/point_cloud/final/point_cloud.ply -> .../<run_dir>
     return os.path.dirname(os.path.dirname(os.path.dirname(ply_path)))
 
-_KNOWN_SUFFIXES = {"l1", "l2", "mlp", "logexp"}
-
-def analyze_name(name):
-    parts = name.split("_")
-    scene = parts[0]
-    raw = "raw" in parts
-    return scene, raw
-
 def save_rendering_result_txt(rendering_result, save_dir):
     txt_path = os.path.join(save_dir, "rendering_result.txt")
     with open(txt_path, "w", encoding="utf-8") as f:
@@ -59,30 +66,38 @@ def save_rendering_result_txt(rendering_result, save_dir):
 def main(args):
     # Access arguments from args.<name>
     name = args.scene
-    name_split = name.split("_")
-    if name_split[-1] in _KNOWN_SUFFIXES:
-        shorter_name = name
-        run_num = 1
-    else:
-        run_num = name_split[-1]
-        shorter_name = "_".join(name_split[:-1])
-    scene, raw = analyze_name(shorter_name)
-    print("raw:", raw, "runnum", run_num)
-
-
+    scene = _find_scene(name)
 
     pathresults = f"results/datasets_rawslam/{scene}/"+name
 
     # Paths
     ply_path = pathresults + f"/point_cloud/final/point_cloud.ply"
-    config_path = f"configs/rgbd/rawslam/{scene}/{shorter_name}.yaml"
+    # Use the config actually saved for this run (dumped at train time by slam.py)
+    # instead of re-deriving a configs/rgbd/rawslam/{scene}/{name}.yaml path from the
+    # experiment folder's name -- the folder name doesn't always match an existing
+    # config filename (e.g. maxgradweight vs max_grad_weight, or a config that was
+    # renamed/removed since), which made that lookup fail for otherwise-valid runs.
+    config_path = pathresults + "/config.yml"
     est_pose_path = pathresults + f"/plot/trj_final.json"
     save_dir = pathresults
 
+    # Fail fast and clearly for runs that never finished training (crashed/
+    # interrupted before saving a final point cloud) -- common across a large
+    # batch, and not worth the cost of loading the config/dataset first just to
+    # hit a FileNotFoundError deep inside load_ply(). Exit code 2 lets callers
+    # like run_al_posteval.py tell "nothing to evaluate" apart from real failures.
+    if not os.path.exists(ply_path):
+        print(f"No final point cloud at {ply_path} -- this run never finished training. Skipping.")
+        sys.exit(2)
+    if not os.path.exists(est_pose_path):
+        print(f"No trajectory at {est_pose_path} -- this run never finished training. Skipping.")
+        sys.exit(2)
 
     # Load config and dataset RAW
     config = load_config(config_path)
     config["Dataset"]["type"] = "rawslam"
+    raw = config["Dataset"].get("raw", False)
+    print("raw:", raw)
     pipeline_params = munchify(config["pipeline_params"])
     model_params = munchify(config["model_params"])
     dataset = load_dataset(model_params, model_params.source_path, config=config)
@@ -99,7 +114,7 @@ def main(args):
     gaussians = GaussianModel(
         model_params.sh_degree,
         config=config,
-        raw=config["Dataset"].get("raw", False),
+        raw=raw,
         use_mlp=use_mlp,
         use_logexp=use_logexp,
     )
@@ -131,8 +146,23 @@ def main(args):
 
 
     # Evaluate RAW
+    # Sample a handful of frames (spread across the sequence) to save to disk as images.
+    kf_ind_to_save = kf_indices[:: max(1, len(kf_indices) // 8)]
     print("Evaluating raw poses...")
-    rendering_result = eval_rendering(
+
+    # This rerun only has poses for keyframes (a different, smaller sample than the
+    # interval-sampled non-keyframe frames evaluated live during training), so its
+    # recomputed mean_psnr/mean_ssim/mean_lpips are not directly comparable to the
+    # numbers already saved from training. Don't clobber them: snapshot whatever is
+    # already on disk before eval_rendering_both overwrites the file, then restore it
+    # afterwards with only mean_psnr_mu added/updated on top.
+    psnr_json_path = os.path.join(save_dir, "psnr", "after_opt", "final_result.json")
+    original_metrics = None
+    if os.path.exists(psnr_json_path):
+        with open(psnr_json_path, "r", encoding="utf-8") as f:
+            original_metrics = json.load(f)
+
+    rendering_result = eval_rendering_both(
                     cameras,
                     gaussians,
                     dataset,
@@ -140,9 +170,22 @@ def main(args):
                     pipeline_params,
                     background,
                     kf_indices= kf_indices,
-                    iteration="final",
-                    raw=raw)
+                    iteration="after_opt",
+                    raw=raw,
+                    kf_ind_to_save=kf_ind_to_save)
     save_rendering_result_txt(rendering_result, save_dir)
+
+    if original_metrics is not None:
+        # depth_l1 applies to every run (raw or sRGB); mean_psnr_mu only exists
+        # for raw/HDR runs (see eval_rendering_both). Carry over whichever of
+        # the two this run produced, on top of the original training-time metrics.
+        backfilled = [k for k in ("mean_psnr_mu", "depth_l1") if k in rendering_result]
+        for k in backfilled:
+            original_metrics[k] = rendering_result[k]
+        if backfilled:
+            with open(psnr_json_path, "w", encoding="utf-8") as f:
+                json.dump(original_metrics, f, indent=4)
+            print(f"Preserved existing metrics in {psnr_json_path}; added {', '.join(backfilled)}.")
 
 
 if __name__ == "__main__":

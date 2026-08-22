@@ -20,38 +20,63 @@ from gaussian_splatting.utils.graphics_utils import getProjectionMatrix2
 from utils.eval_utils_posteval import raw2normal
 from best import CONFIGS, DATASETS_DIR, find_best_run, suffix_for_run_index
 
-def main(scene, rawnum, ldrnum, baseline, short_range=None):
-    #paths = [
-    #    f"results/datasets_rawslam/{scene}/{scene}_{CONFIGS['raw']}{rawnum}",
-    #    f"results/datasets_rawslam/{scene}/{scene}_{CONFIGS['srgb']}{ldrnum}",
-    #    f"results/datasets_rawslam/{scene}/{scene}_{CONFIGS['baseline']}{baseline}",
-    #]
-    # slam.py names short-run dirs "short_{start}_{end}{scene}_..." (slam.py:311),
-    # not "short_{scene}_...", so that prefix must be reconstructed here too.
+def main(scene, rawnum, ldrnum, baseline, short_range=None, single=False):
+    if rawnum is None:
+        rawnum=""
+    if ldrnum is None:
+        ldrnum=""
     short_prefix = f"short_{short_range[0]}_{short_range[1]}" if short_range else ""
     paths = [
-        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_raw_l1reinhard_logexp_max_grad_weight_ssimTrue_2",
-        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_srgb_l1reinhard_logexp_max_grad_weight_3",
-#        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_srgb_l1",
+        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_{CONFIGS['raw']}{rawnum}",
+        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_{CONFIGS['srgb']}{ldrnum}",
+    #    f"results/datasets_rawslam/{scene}/{scene}_{CONFIGS['baseline']}{baseline}",
     ]
+    # slam.py names short-run dirs "short_{start}_{end}{scene}_..." (slam.py:311),
+    # not "short_{scene}_...", so that prefix must be reconstructed here too.
+    #paths = [
+     #   f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_raw_l1reinhard_logexp_max_grad_weight_ssimTrue_2",
+      #  f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_srgb_l1reinhard_logexp_max_grad_weight_3",
+#        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_srgb_l1",
+    #]
     scene_base = scene
     output_base = Path(f"comparison_results/{scene}")
-    num_frames_to_save = 5
+    num_frames_to_save = 15
+    
 
-    # 1. Identify common frames
-    common_ids = None
-    for p in paths:
-        traj_path = os.path.join(p, "plot/trj_final.json")
+    # 1. Identify frames to render
+    if single:
+        # Use only the raw run's own keyframes, without intersecting against srgb.
+        raw_path = None
+        for p in paths:
+            print(p)
+            result_config_path = os.path.join(p, "config.yml")
+            config = load_config(result_config_path if os.path.exists(result_config_path) else f"configs/rgbd/rawslam/{scene_base}.yaml")
+            if config.get("Dataset", {}).get("raw", False):
+                raw_path = p
+                break
+        if raw_path is None:
+            print(f"No raw path found among {paths}, aborting")
+            return
+        traj_path = os.path.join(raw_path, "plot/trj_final.json")
         if not os.path.exists(traj_path):
-            print(f"Missing trajectory file, skipping: {traj_path}")
-            continue
+            print(f"Missing trajectory file, aborting: {traj_path}")
+            return
         with open(traj_path, 'r') as f:
-            data = json.load(f)
-            ids = set(data['trj_id'])
-            common_ids = ids if common_ids is None else common_ids.intersection(ids)
+            common_ids = set(json.load(f)['trj_id'])
+    else:
+        common_ids = None
+        for p in paths:
+            traj_path = os.path.join(p, "plot/trj_final.json")
+            if not os.path.exists(traj_path):
+                print(f"Missing trajectory file, skipping: {traj_path}")
+                continue
+            with open(traj_path, 'r') as f:
+                data = json.load(f)
+                ids = set(data['trj_id'])
+                common_ids = ids if common_ids is None else common_ids.intersection(ids)
 
     if not common_ids:
-        print(f"No common keyframes found across paths for scene '{scene}', aborting: {paths}")
+        print(f"No keyframes found for scene '{scene}', aborting: {paths}")
         return
     kf_list = sorted(list(common_ids))
     indices = np.unique(np.linspace(0, len(kf_list) - 1, num_frames_to_save, dtype=int))
@@ -113,9 +138,16 @@ def main(scene, rawnum, ldrnum, baseline, short_range=None):
         alpha_threshold = 1.0 / 65535.0 if is_raw else 1.0 / 255.0
         print(f"Rendering: {cfg_name}")
         for fid in tqdm(kf_to_save):
-            idx = traj_data['trj_id'].index(fid)
-            pose = np.linalg.inv(np.array(traj_data['trj_est'][idx]))
-            cam = Camera.init_from_dataset(dataset, fid, proj_matrix, postproc=True, pose=pose)
+            if fid in traj_data['trj_id']:
+                idx = traj_data['trj_id'].index(fid)
+                pose = np.linalg.inv(np.array(traj_data['trj_est'][idx]))
+                cam = Camera.init_from_dataset(dataset, fid, proj_matrix, postproc=True, pose=pose)
+            else:
+                # fid wasn't chosen as a keyframe by this run (e.g. it came from
+                # another path's keyframes under single=True), so there's no
+                # SLAM-estimated pose for it here. Fall back to the dataset's own
+                # ground-truth pose, which is in the same coordinate frame.
+                cam = Camera.init_from_dataset(dataset, fid, proj_matrix, postproc=False)
             cam.update_RT(cam.R_gt, cam.T_gt)
 
             if actual_use_mlp:
@@ -181,7 +213,7 @@ if __name__ == "__main__":
         "bottles", "boxes", "cabin", "candles", "christmas",
         "coat_rack", "coffee", "kitchen", "nerdy_robot", "small_city",
     ]
-    main("candles", 2, 2, 0, short_range=(1063, 1208))
+    main("christmas", None, None, 0, short_range=(901, 1006), single=False)
     #for scene in scenes:
     #    scene_dir = DATASETS_DIR / scene
     #    suffixes = {}
