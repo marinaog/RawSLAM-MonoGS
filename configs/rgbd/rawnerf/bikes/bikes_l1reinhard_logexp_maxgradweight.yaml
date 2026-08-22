@@ -1,0 +1,30 @@
+inherit_from: "configs/rgbd/rawnerf/base_config.yaml"
+
+Dataset:
+  dataset_path: "datasets/rawnerf/scenes/bikes"
+  raw: False
+  Calibration:
+    fx: 3282.7666901888283
+    fy: 3291.6883573018827
+    cx: 2016.0
+    cy: 1512.0
+    k1: 0.040645388703172615
+    k2: -0.041612199941667025
+    p1: 0.004113157300945095
+    p2: -0.0016040638261062032
+    k3: 0.0
+    distorted: True
+    width: 4032
+    height: 3024
+    
+  Resize:
+    desired_width: 672
+    desired_height: 504
+
+
+Training:
+  loss: "l1_reinhard"
+  use_grad_weight: "max_grad_weight"
+
+pipeline_params:
+  use_logexp: True

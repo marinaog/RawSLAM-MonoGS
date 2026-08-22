@@ -1,0 +1,122 @@
+## SLAM parameters
+Results:
+  save_results: True
+  save_dir: "results"
+  save_trj: True
+  save_trj_kf_intv: 5
+  use_gui: False
+  eval_rendering: True
+  use_wandb: True
+
+Dataset:
+  type: 'rawnerf'
+  sensor_type: 'monocular'
+  pcd_downsample: 128
+  pcd_downsample_init: 32
+  adaptive_pointsize: True
+  point_size: 0.01
+
+Training:
+  # RawNeRF frames come from sparse COLMAP multi-view captures, not continuous
+  # SLAM video: inter-frame motion is a large fraction of scene scale, which breaks
+  # the frame-to-frame photometric tracker (it initializes each pose from the previous
+  # frame's, assuming small motion). We already have exact COLMAP poses per frame,
+  # so skip pose tracking/optimization entirely and only do mapping.
+  use_gt_poses: False #True
+  init_itr_num: 1050
+  init_gaussian_update: 100
+  init_gaussian_reset: 500
+  init_gaussian_th: 0.005
+  init_gaussian_extent: 30
+  # Raised from the video-tuned default (100): consecutive frames here move far more
+  # (0.9-1.6 scene-scale units) than the tracker's small-motion-video assumption
+  # (TUM: ~0.005), and it starts each frame's pose from the previous frame's estimate.
+  # More steps give the optimizer more total distance it can actually cover.
+  tracking_itr_num: 400
+  mapping_itr_num: 150
+  gaussian_update_every: 150
+  gaussian_update_offset: 50
+  gaussian_th: 0.7
+  gaussian_extent: 1.0
+  # window_size only covers a small slice of this sparse, wide-baseline capture at a
+  # time, so most already-reconstructed Gaussians are "non-visible" from any given
+  # window purely because their keyframes aren't nearby, not because they're stale.
+  # A periodic reset here would opacity-drop them, and the very next densify_and_prune
+  # pass (gaussian_th) would then permanently delete them before they can recover.
+  # Set high enough to not fire during a single scene's run.
+  gaussian_reset: 10000000
+  size_threshold: 20
+  # Lowered from the video-tuned defaults (kf_interval: 5, window_size: 8): these
+  # scenes only have 45-173 total frames, and reaching window_size keyframes at a
+  # forced kf_interval gap is a precondition for "initialized" (utils/slam_frontend.py,
+  # utils/slam_backend.py both gate on len(window) == window_size). For the shortest
+  # scenes that gap alone can consume nearly the whole scene, leaving no frames left
+  # for actual incremental mapping. Smaller values let initialization complete using
+  # far fewer of these already-scarce frames.
+  kf_interval: 1
+  window_size: 5
+  # Matches window_size (was 3): lets the backend's joint multi-view refinement
+  # correct every keyframe currently in the window, not just the 3 most recent —
+  # bundle-adjustment-style correction across several views is more robust against
+  # large per-frame tracking error than any single frame-to-frame estimate alone.
+  pose_window: 5
+  edge_threshold: 1.1
+  rgb_boundary_threshold: 0.01
+
+  kf_translation: 0.08
+  kf_min_translation: 0.05
+  kf_overlap: 0.9
+  # Lowered from the video-tuned default (0.4/0.3): wide-baseline sparse captures
+  # have much lower inter-keyframe visibility overlap than continuous SLAM video,
+  # and this threshold (now actually respected pre-initialization, see
+  # utils/slam_frontend.py add_to_window) was causing repeated init resets.
+  kf_cutoff: 0.05
+  prune_mode: 'slam'
+  # Default (3, hardcoded pre-fix) deletes any Gaussian seen by <=3 keyframes,
+  # applied to the WHOLE map at the initialized-window transition. Fine for
+  # continuous video where real points accumulate many observations quickly;
+  # for this sparse, wide-baseline capture most real Gaussians are only ever
+  # seen by 1-2 nearby keyframes, so that threshold wiped out nearly the entire
+  # map. 0 only removes genuinely unobserved (orphaned) Gaussians.
+  prune_coviz: 0
+  single_thread: False
+  spherical_harmonics: False
+
+  alpha: 0.9
+
+  # Raised from the video-tuned defaults (0.003/0.001): with tiny per-frame motion
+  # these small steps are enough; here they can't cover the actual required distance
+  # within tracking_itr_num steps, so the optimizer systematically undershoots.
+  lr:
+    cam_rot_delta: 0.01
+    cam_trans_delta: 0.005
+
+opt_params:
+  iterations: 30000
+  position_lr_init: 0.0016
+  position_lr_final: 0.0000016
+  position_lr_delay_mult: 0.01
+  position_lr_max_steps: 30000
+  feature_lr: 0.0025
+  opacity_lr: 0.05
+  scaling_lr: 0.001
+  rotation_lr: 0.001
+  percent_dense: 0.01
+  lambda_dssim: 0.2
+  densification_interval: 100
+  opacity_reset_interval: 3000
+  densify_from_iter: 500
+  densify_until_iter: 15000
+  densify_grad_threshold: 0.0002
+
+model_params:
+  sh_degree: 0
+  source_path: ""
+  model_path: ""
+  resolution: -1
+  white_background: False
+  data_device: "cuda"
+
+pipeline_params:
+  convert_SHs_python: False
+  compute_cov3D_python: False

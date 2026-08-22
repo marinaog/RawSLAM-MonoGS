@@ -15,6 +15,9 @@ Dataset:
   pcd_downsample_init: 32
   adaptive_pointsize: True
   point_size: 0.01
+  Resize:
+    desired_width: 320
+    desired_height: 180
 
 Training:
   #Initialization
@@ -28,7 +31,7 @@ Training:
   mapping_itr_num: 150
   gaussian_update_every: 150
   gaussian_update_offset: 50
-  gaussian_th: 0.7
+  gaussian_th: 0.9
   gaussian_extent: 1.0
   gaussian_reset: 2001
   size_threshold: 20
@@ -68,7 +71,7 @@ opt_params:
   opacity_reset_interval: 3000
   densify_from_iter: 500
   densify_until_iter: 15000
-  densify_grad_threshold: 0.0002
+  densify_grad_threshold: 0.0006
 
 model_params:
   sh_degree: 0
