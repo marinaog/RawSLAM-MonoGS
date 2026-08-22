@@ -138,6 +138,8 @@ def build_baseline_rows():
                 "lpips": lpips,
                 "psnr_raw": "",
                 "psnr_mu": "",
+                "depth_l1": "",
+                "is_short": False,
             })
     return rows
 
@@ -182,6 +184,13 @@ def main():
 
             use_mlp = bool(get(cfg, "pipeline_params", "use_mlp", default=False))
 
+            # slam.py truncates the sequence to a short excerpt (Dataset.short:
+            # [start, end], see save_dir_base's "short_{start}_{end}{scene}..."
+            # naming) when this key is set -- a much easier tracking/reconstruction
+            # problem than the full sequence, so these runs must not be pooled
+            # into the same per-scene mean as full-sequence runs.
+            is_short = bool(get(cfg, "Dataset", "short", default=None))
+
             feature_lr = get(cfg, "opt_params", "feature_lr", default="")
 
             base_config, run_index = base_config_and_run(scene, exp_dir.name)
@@ -210,6 +219,8 @@ def main():
                 "lpips": recon.get("mean_lpips", ""),
                 "psnr_raw": recon.get("mean_psnr_raw", ""),
                 "psnr_mu": recon.get("mean_psnr_mu", ""),
+                "depth_l1": recon.get("depth_l1", ""),
+                "is_short": is_short,
             })
 
     rows.extend(build_baseline_rows())
@@ -219,6 +230,7 @@ def main():
         "color_space", "loss", "use_logexp", "use_perceptual_transform",
         "use_grad_weight", "grad_weight_type", "use_ssim_specified", "use_ssim",
         "use_mlp", "feature_lr", "ate_rmse", "psnr", "ssim", "lpips", "psnr_raw", "psnr_mu",
+        "depth_l1", "is_short",
     ]
 
     rows.sort(key=lambda r: (r["scene"], r["base_config"], r["run_index"]))
@@ -231,8 +243,10 @@ def main():
     print(f"Wrote {len(rows)} rows to {OUT_CSV}")
     missing_recon = sum(1 for r in rows if r["psnr"] == "")
     missing_stats = sum(1 for r in rows if r["ate_rmse"] == "")
+    n_short = sum(1 for r in rows if r["is_short"])
     print(f"Rows missing reconstruction metrics: {missing_recon}")
     print(f"Rows missing ate_rmse: {missing_stats}")
+    print(f"Short-sequence runs (is_short=True, excluded from generate_config_report.py's aggregate tables): {n_short}")
 
 
 if __name__ == "__main__":

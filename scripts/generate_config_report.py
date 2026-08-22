@@ -18,9 +18,12 @@ Reads results/results.csv (built by build_results_csv.py) and writes:
                                                   HDR/LDR as row groups instead of
                                                   side-by-side column groups)
     results/table_results.txt  (headline comparison vs. SplaTAM/Gaussian SLAM plus
-                                 our LDR/HDR configs, formatted as LaTeX; a mu-PSNR
-                                 column precedes PSNR, raw/HDR rows only, "-" for
-                                 LDR rows)
+                                 our LDR/HDR configs, formatted as LaTeX, resizebox'd
+                                 to fit a single column; a mu-PSNR column precedes
+                                 PSNR, raw/HDR rows only, "-" for LDR rows; a Depth L1
+                                 (cm) column trails LPIPS, both LDR and HDR rows, "-"
+                                 until backfilled -- see run_al_posteval.py's
+                                 --include-ldr flag)
     results/table_results_ate_per_scene.txt  (same row set as table_results.txt plus
                                  Droid-W/ORB-SLAM 2 (ATE-only, published numbers),
                                  ATE RMSE (cm) averaged across runs only -- not
@@ -176,6 +179,10 @@ def compute_results(df, scenes):
             # raw/HDR runs (utils/eval_utils.py only fills it in when raw=True), so this
             # is empty/NaN for every LDR (srgb) config -- those cells render as "-".
             psnr_mu = s["psnr_mu"].dropna()
+            # depth_l1 (meters, converted to cm at table-generation time like ate_rmse)
+            # is color-space-agnostic, unlike psnr_mu -- see run_al_posteval.py's
+            # --include-ldr flag for how LDR/srgb rows get it backfilled.
+            depth_l1 = s["depth_l1"].dropna()
             row[scene] = {
                 "ate_mean": ate.mean() if len(ate) else None,
                 "ate_std": ate.std() if len(ate) > 1 else None,
@@ -187,6 +194,8 @@ def compute_results(df, scenes):
                 "lpips_std": lpips.std() if len(lpips) > 1 else None,
                 "psnr_mu_mean": psnr_mu.mean() if len(psnr_mu) else None,
                 "psnr_mu_std": psnr_mu.std() if len(psnr_mu) > 1 else None,
+                "depth_l1_mean": depth_l1.mean() if len(depth_l1) else None,
+                "depth_l1_std": depth_l1.std() if len(depth_l1) > 1 else None,
                 "n": len(s),
             }
         results[key] = row
@@ -331,6 +340,7 @@ def compute_ablation_stats(results, scenes):
                 if key in stats:
                     continue
                 ate_m = scene_mean_of_means(results, scenes, key, "ate_mean")
+                depth_l1_m = scene_mean_of_means(results, scenes, key, "depth_l1_mean")
                 stats[key] = {
                     "ate_cm": ate_m * 100 if ate_m is not None else None,
                     "psnr": scene_mean_of_means(results, scenes, key, "psnr_mean"),
@@ -338,6 +348,8 @@ def compute_ablation_stats(results, scenes):
                     "lpips": scene_mean_of_means(results, scenes, key, "lpips_mean"),
                     # None for every LDR key -- psnr_mu only exists for HDR/raw configs.
                     "psnr_mu": scene_mean_of_means(results, scenes, key, "psnr_mu_mean"),
+                    # None until backfilled -- see run_al_posteval.py's --include-ldr flag.
+                    "depth_l1_cm": depth_l1_m * 100 if depth_l1_m is not None else None,
                 }
     return stats
 
@@ -394,7 +406,10 @@ RANK_COLORS = {
 }
 
 # field -> whether a lower value is better (True) or higher is better (False).
-FIELD_LOWER_IS_BETTER = {"ate_cm": True, "psnr": False, "ssim": False, "lpips": True, "psnr_mu": False}
+FIELD_LOWER_IS_BETTER = {
+    "ate_cm": True, "psnr": False, "ssim": False, "lpips": True, "psnr_mu": False,
+    "depth_l1_cm": True,
+}
 
 
 def _rank_color_maps(stats, rows):
@@ -431,12 +446,17 @@ def _toggle_cell(is_on):
 
 
 def _metric_cells(s, side, color_maps):
-    return [
-        _fmt_num_colored(s["ate_cm"], 2, color_maps[(side, "ate_cm")].get(s["ate_cm"])),
+    cells = [_fmt_num_colored(s["ate_cm"], 2, color_maps[(side, "ate_cm")].get(s["ate_cm"]))]
+    if side == "hdr":
+        # PSNR-mu only exists in the linear-HDR domain -- no LDR/srgb counterpart,
+        # so it's inserted here (left of PSNR) for the HDR block only.
+        cells.append(_fmt_num_colored(s["psnr_mu"], 2, color_maps[(side, "psnr_mu")].get(s["psnr_mu"])))
+    cells += [
         _fmt_num_colored(s["psnr"], 2, color_maps[(side, "psnr")].get(s["psnr"])),
         _fmt_num_colored(s["ssim"], 3, color_maps[(side, "ssim")].get(s["ssim"])),
         _fmt_num_colored(s["lpips"], 3, color_maps[(side, "lpips")].get(s["lpips"])),
     ]
+    return cells
 
 
 def ablation_latex(stats):
@@ -451,11 +471,11 @@ def ablation_latex(stats):
         r"\centering",
         r"\renewcommand{\arraystretch}{1.2}",
         r"\resizebox{\linewidth}{!}{%",
-        r"\begin{tabular}{cccccccccccc}",
+        r"\begin{tabular}{ccccccccccccc}",
         r"\toprule",
-        r"\multicolumn{4}{c}{\textbf{Config}} & \multicolumn{4}{c}{\textbf{LDR}} & \multicolumn{4}{c}{\textbf{HDR}} \\",
-        r"\cmidrule(lr){1-4} \cmidrule(lr){5-8} \cmidrule(lr){9-12}",
-        r"+ Weight & + $L_{\text{SSIM}}$ & + L1-Reinhard & + log reparam. & ATE RMSE (cm)$\downarrow$ & PSNR (dB)$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ & ATE RMSE (cm)$\downarrow$ & PSNR (dB)$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ \\ \midrule",
+        r"\multicolumn{4}{c}{\textbf{Config}} & \multicolumn{4}{c}{\textbf{LDR}} & \multicolumn{5}{c}{\textbf{HDR}} \\",
+        r"\cmidrule(lr){1-4} \cmidrule(lr){5-8} \cmidrule(lr){9-13}",
+        r"+ Weight & + $L_{\text{SSIM}}$ & + L1-Reinhard & + log reparam. & ATE RMSE (cm)$\downarrow$ & PSNR (dB)$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ & ATE RMSE (cm)$\downarrow$ & PSNR-$\mu$ (dB)$\uparrow$ & PSNR (dB)$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ \\ \midrule",
     ]
     n_ablation_rows = len(ABLATION_ROWS)
     for i, (reinhard, logexp, ldr_key, hdr_key) in enumerate(ABLATION_ROWS):
@@ -467,7 +487,7 @@ def ablation_latex(stats):
             cells += _metric_cells(s, side, color_maps)
         line = " & ".join(cells) + r" \\"
         if i == n_ablation_rows - 1:
-            line += r" \cdashline{1-12}"
+            line += r" \cdashline{1-13}"
         lines.append(line)
     for ssim_label, weight_label, ldr_key, hdr_key in SSIM_WEIGHT_ROWS:
         ssim_cell = _toggle_cell(ssim_label == "YES")
@@ -662,12 +682,22 @@ def results_table_latex(ablation_stats):
             psnr_mu_cell = _fmt_num_colored(s["psnr_mu"], 2, color_map.get("psnr_mu", {}).get(s["psnr_mu"]))
         else:
             psnr_mu_cell = "-"
+        # Depth L1 (cm) applies to both LDR and HDR rows -- unlike psnr_mu, it's not
+        # restricted to the HDR side. It reads "-" only where the value hasn't been
+        # backfilled yet (run_al_posteval.py --include-ldr) or, for the external
+        # SplaTAM/Gaussian SLAM rows, where no published number exists at all.
+        depth_val = s.get("depth_l1_cm")
+        depth_cell = (
+            _fmt_num_colored(depth_val, 2, color_map.get("depth_l1_cm", {}).get(depth_val))
+            if depth_val is not None else "-"
+        )
         return [
             _fmt_num_colored(s["ate_cm"], 2, color_map.get("ate_cm", {}).get(s["ate_cm"])),
             psnr_mu_cell,
             _fmt_num_colored(s["psnr"], 2, color_map.get("psnr", {}).get(s["psnr"])),
             _fmt_num_colored(s["ssim"], 3, color_map.get("ssim", {}).get(s["ssim"])),
             _fmt_num_colored(s["lpips"], 3, color_map.get("lpips", {}).get(s["lpips"])),
+            depth_cell,
         ]
 
     def row_label(row):
@@ -677,25 +707,27 @@ def results_table_latex(ablation_stats):
     lines = [
         r"\begin{table}[t]",
         r"\centering",
-        r"\renewcommand{\arraystretch}{1.1}",
+        r"\renewcommand{\arraystretch}{1.2}",
         r"\footnotesize",
-        r"\newcolumntype{Y}{>{\centering\arraybackslash}X}",
-        r"\begin{tabularx}{\linewidth}{l Y Y Y Y Y}",
+        r"\resizebox{\linewidth}{!}{%",
+        r"\begin{tabular}{lcccccc}",
         r"\toprule",
         r" & \begin{tabular}{@{}c@{}} \textbf{ATE} \\ (cm) $\downarrow$\end{tabular} ",
         r" & \begin{tabular}{@{}c@{}}\textbf{PSNR-$\mu$} \\ (dB) $\uparrow$\end{tabular} ",
         r" & \begin{tabular}{@{}c@{}}\textbf{PSNR} \\ (dB) $\uparrow$\end{tabular} ",
         r" & \begin{tabular}{@{}c@{}}\textbf{SSIM} \\ $\uparrow$\end{tabular} ",
-        r" & \begin{tabular}{@{}c@{}}\textbf{LPIPS} \\ $\downarrow$\end{tabular} \\ \midrule",
+        r" & \begin{tabular}{@{}c@{}}\textbf{LPIPS} \\ $\downarrow$\end{tabular} ",
+        r" & \begin{tabular}{@{}c@{}}\textbf{Depth $L_1$} \\ (cm) $\downarrow$\end{tabular} \\ \midrule",
     ]
     for row in RESULTS_TABLE_LDR_ROWS:
         lines.append(row_label(row) + " & " + " & ".join(row_cells(row)) + r" \\")
-    lines.append(r"\cmidrule(l){1-6}")
+    lines.append(r"\cmidrule(l){1-7}")
     for row in RESULTS_TABLE_HDR_ROWS:
         lines.append(row_label(row) + " & " + " & ".join(row_cells(row)) + r" \\")
     lines += [
         r"\bottomrule",
-        r"\end{tabularx}",
+        r"\end{tabular}%",
+        r"}",
         r"\caption{Quantitative results across scenes. Besides $\mu$-PSNR, all "
         r"rendering metrics are computed over the tonemapped version of the HDR "
         r"renders. Note that Vanilla HDR stands for the raw adaptation of HDR to "
@@ -959,7 +991,8 @@ def rend_per_scene_table_latex(results, scene_order, scene_labels, caption, labe
     header = " & ".join(scene_labels[s] for s in scene_order) + r" & \textbf{Mean}"
     n_cols = len(scene_order) + 3  # Method + Metric + scenes + Mean
     lines = [
-        r"% Requires \usepackage{multirow} (for \multirow) in the preamble.",
+        r"% Requires \usepackage{multirow} (for \multirow) and \usepackage{arydshln}"
+        r" (for \cdashline) in the preamble.",
         r"\begin{table*}[t]",
         r"\centering",
         r"\footnotesize",
@@ -975,7 +1008,11 @@ def rend_per_scene_table_latex(results, scene_order, scene_labels, caption, labe
     )
     for block_i, (method, side, metrics) in enumerate(row_sequence):
         if block_i > 0:
-            lines.append(r"\cmidrule(l){1-%d}" % n_cols)
+            prev_side = row_sequence[block_i - 1][1]
+            # Solid rule only at the actual LDR -> HDR boundary (Ours (LDR) ->
+            # Vanilla HDR); every other model-to-model gap is a dashed rule.
+            rule = r"\cmidrule(l){1-%d}" if side != prev_side else r"\cdashline{1-%d}"
+            lines.append(rule % n_cols)
         n_rows = len(metrics)
         for j, (field, decimals, metric_label) in enumerate(metrics):
             label_cell = r"\multirow{%d}{*}{%s}" % (n_rows, method_label(method)) if j == 0 else ""
@@ -1044,34 +1081,172 @@ def across_models_table_latex(results, scenes, field, decimals, scale, caption, 
 
 
 def psnr_across_models_table_latex(results, scenes, caption, label):
-    """Same MonoGS/Baseline/+Our module comparison as across_models_table_latex,
-    but with the "+ Our module" side broken into plain PSNR and mu-PSNR (the
-    latter only defined for the raw/HDR "+ Our module" config -- see
-    table_psnr_mu.csv/build_results_csv.py) instead of a Diff column."""
+    """Full rendering-metric comparison, Baseline (LDR) vs "+ Our module" (HDR),
+    one row per (model, baseline_key, ours_key) in ACROSS_MODELS_ROWS. LDR side
+    reports PSNR/SSIM/LPIPS; HDR side additionally leads with PSNR-mu (only
+    defined for the raw/HDR config -- see table_psnr_mu.csv/build_results_csv.py),
+    then plain PSNR/SSIM/LPIPS."""
     lines = [
         r"\begin{table}[t]",
         r"\centering",
-        r"\begin{tabular}{lccc}",
+        r"\footnotesize",
+        r"\renewcommand{\arraystretch}{1.1}",
+        r"\newcolumntype{Y}{>{\centering\arraybackslash}X}",
+        r"\begin{tabularx}{\linewidth}{l YYY YYYY}",
         r"\toprule",
-        r" & Baseline & \multicolumn{2}{c}{+ Our module} \\",
-        r"\cmidrule(lr){2-2} \cmidrule(lr){3-4}",
-        r"Model & PSNR (dB) & PSNR (dB) & $\mu$-PSNR (dB) \\",
+        r"& \multicolumn{3}{c}{\textbf{Baseline (LDR)}} & \multicolumn{4}{c}{\textbf{+ Our module (HDR)}} \\",
+        r"\cmidrule(lr){2-4} \cmidrule(l){5-8}",
+        r"\textbf{Model} ",
+        r"& \begin{tabular}{@{}c@{}}\textbf{PSNR}\\$\uparrow$\end{tabular} ",
+        r"& \begin{tabular}{@{}c@{}}\textbf{SSIM}\\$\uparrow$\end{tabular} ",
+        r"& \begin{tabular}{@{}c@{}}\textbf{LPIPS}\\$\downarrow$\end{tabular} ",
+        r"& \begin{tabular}{@{}c@{}}\textbf{PSNR-$\mu$}\\$\uparrow$\end{tabular} ",
+        r"& \begin{tabular}{@{}c@{}}\textbf{PSNR}\\$\uparrow$\end{tabular} ",
+        r"& \begin{tabular}{@{}c@{}}\textbf{SSIM}\\$\uparrow$\end{tabular} ",
+        r"& \begin{tabular}{@{}c@{}}\textbf{LPIPS}\\$\downarrow$\end{tabular} \\",
         r"\midrule",
     ]
     for model_label, baseline_key, ours_key in ACROSS_MODELS_ROWS:
         baseline_psnr = scene_mean_of_means(results, scenes, baseline_key, "psnr_mean")
-        ours_psnr = scene_mean_of_means(results, scenes, ours_key, "psnr_mean")
+        baseline_ssim = scene_mean_of_means(results, scenes, baseline_key, "ssim_mean")
+        baseline_lpips = scene_mean_of_means(results, scenes, baseline_key, "lpips_mean")
         ours_psnr_mu = scene_mean_of_means(results, scenes, ours_key, "psnr_mu_mean")
+        ours_psnr = scene_mean_of_means(results, scenes, ours_key, "psnr_mean")
+        ours_ssim = scene_mean_of_means(results, scenes, ours_key, "ssim_mean")
+        ours_lpips = scene_mean_of_means(results, scenes, ours_key, "lpips_mean")
+        cite_key = RESULTS_TABLE_CITE_KEYS.get(model_label)
+        row_label = rf"{model_label} \cite{{{cite_key}}}" if cite_key else model_label
         lines.append(
-            f"{model_label} & {_fmt_num(baseline_psnr, 2)} & "
-            f"{_fmt_num(ours_psnr, 2)} & {_fmt_num(ours_psnr_mu, 2)} \\\\"
+            f"{row_label} & {_fmt_num(baseline_psnr, 2)} & {_fmt_num(baseline_ssim, 3)} & "
+            f"{_fmt_num(baseline_lpips, 3)} & {_fmt_num(ours_psnr_mu, 2)} & "
+            f"{_fmt_num(ours_psnr, 2)} & {_fmt_num(ours_ssim, 3)} & {_fmt_num(ours_lpips, 3)} \\\\"
         )
     lines += [
         r"\bottomrule",
-        r"\end{tabular}",
+        r"\end{tabularx}",
         rf"\caption{{{caption}}}",
         rf"\label{{{label}}}",
         r"\end{table}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+# Literal reference numbers for external methods (not in results.csv, so not
+# derivable from compute_results) -- provided directly for the combined
+# per-model LDR/HDR table (table_results_per_model_latex.txt). MonoGS is
+# deliberately absent: it's computed dynamically from results.csv (config K =
+# LDR baseline, config B = "+ Our module" HDR), same as ACROSS_MODELS_ROWS
+# elsewhere in this file. ate_fail = number of scene tracking failures on the
+# LDR/Baseline side (the \textsuperscript{(\red{N})} marker); values are kept
+# as literal strings (not floats formatted via _fmt_num) so they reproduce
+# exactly, including mixed decimal precision like SplaTAM's "0.5176".
+RESULTS_PER_MODEL_EXTERNAL = {
+    "SplaTAM": {
+        "label": r"SplaTAM \cite{splatam}",
+        "ate_fail": 3,
+        "ldr": {"ate_cm": "89.29", "psnr": "19.15", "ssim": "0.708", "lpips": "0.404"},
+        "hdr": {"ate_cm": "54.26", "psnr": "16.76", "ssim": "0.581", "lpips": "0.5176", "psnr_mu": "19.12"},
+    },
+    "Gaussian SLAM": {
+        "label": r"Gaussian SLAM \cite{gaussianslam}",
+        "ate_fail": 1,
+        "ldr": {"ate_cm": "86.93", "psnr": "21.44", "ssim": "0.791", "lpips": "0.400"},
+        "hdr": {"ate_cm": "57.28", "psnr": "19.78", "ssim": "0.720", "lpips": "0.529", "psnr_mu": "20.68"},
+    },
+    "Droid-W": {
+        "label": r"Droid-W \cite{droidw}",
+        "ate_fail": 1,
+        "ldr": {"ate_cm": "16.30", "psnr": "18.87", "ssim": "0.540", "lpips": "0.528"},
+        "hdr": {"ate_cm": "16.46", "psnr": "16.16", "ssim": "0.426", "lpips": "0.619", "psnr_mu": "19.95"},
+    },
+    "ORB-SLAM2": {
+        "label": r"ORB-SLAM2$^\dagger$ \cite{orbslam2}",
+        "ate_fail": 0,
+        # Sparse feature-based pipeline -- no 3DGS rendering module, no PSNR/SSIM/LPIPS/PSNR-mu.
+        "ldr": {"ate_cm": "4.00"},
+        "hdr": {"ate_cm": "4.40"},
+    },
+}
+RESULTS_PER_MODEL_ROW_ORDER = ["MonoGS", "SplaTAM", "Gaussian SLAM", "Droid-W", "ORB-SLAM2"]
+
+
+def results_per_model_table_latex(results, scenes, caption, label):
+    """Combined tracking (ATE RMSE) + rendering (PSNR/SSIM/LPIPS/PSNR-mu) table,
+    one model per multirow(2) block: an LDR (Baseline) row and an HDR (+ Our
+    module) row. MonoGS is computed live from results.csv; every other model
+    comes from the literal RESULTS_PER_MODEL_EXTERNAL figures. PSNR-mu has no
+    LDR counterpart -- always "-" there. A dashed rule separates every model
+    block (including Gaussian SLAM / Droid-W)."""
+
+    def monogs_side(key, want_psnr_mu):
+        ate = scene_mean_of_means(results, scenes, key, "ate_mean")
+        psnr = scene_mean_of_means(results, scenes, key, "psnr_mean")
+        ssim = scene_mean_of_means(results, scenes, key, "ssim_mean")
+        lpips = scene_mean_of_means(results, scenes, key, "lpips_mean")
+        cells = [
+            _fmt_num(ate * 100, 2) if ate is not None else "-",
+            _fmt_num(psnr, 2),
+            _fmt_num(ssim, 3),
+            _fmt_num(lpips, 3),
+        ]
+        if want_psnr_mu:
+            psnr_mu = scene_mean_of_means(results, scenes, key, "psnr_mu_mean")
+            cells.append(_fmt_num(psnr_mu, 2))
+        else:
+            cells.append("-")
+        return cells
+
+    def external_side(model, side):
+        vals = RESULTS_PER_MODEL_EXTERNAL[model][side]
+        return [
+            vals.get("ate_cm", "-"),
+            vals.get("psnr", "-"),
+            vals.get("ssim", "-"),
+            vals.get("lpips", "-"),
+            vals.get("psnr_mu", "-") if side == "hdr" else "-",
+        ]
+
+    lines = [
+        r"% Requires \usepackage{multirow} (for \multirow) and \usepackage{arydshln}"
+        r" (for \cdashline) in the preamble.",
+        r"\begin{table*}[t]",
+        r"\centering",
+        r"\footnotesize",
+        r"\resizebox{\linewidth}{!}{%",
+        r"\begin{tabular}{llccccc}",
+        r"\toprule",
+        r"Model & & "
+        r"\begin{tabular}[c]{@{}c@{}}ATE RMSE\\(cm) $\downarrow$\end{tabular} & "
+        r"\begin{tabular}[c]{@{}c@{}}PSNR\\(dB) $\uparrow$\end{tabular} & "
+        r"SSIM $\uparrow$ & LPIPS $\downarrow$ & "
+        r"\begin{tabular}[c]{@{}c@{}}PSNR-$\mu$\\(dB) $\uparrow$\end{tabular} \\",
+        r"\midrule",
+    ]
+    for i, model in enumerate(RESULTS_PER_MODEL_ROW_ORDER):
+        if i > 0:
+            lines.append(r"\cdashline{1-7}")
+        if model == "MonoGS":
+            model_label = r"MonoGS \cite{monogs}"
+            ldr_cells = monogs_side("K", want_psnr_mu=False)
+            hdr_cells = monogs_side("B", want_psnr_mu=True)
+            ate_fail = 0
+        else:
+            entry = RESULTS_PER_MODEL_EXTERNAL[model]
+            model_label = entry["label"]
+            ldr_cells = external_side(model, "ldr")
+            hdr_cells = external_side(model, "hdr")
+            ate_fail = entry["ate_fail"]
+        if ate_fail:
+            ldr_cells[0] = rf"{ldr_cells[0]}\textsuperscript{{(\red{{{ate_fail}}})}}"
+        lines.append(r"\multirow{2}{*}{%s} & LDR & %s \\" % (model_label, " & ".join(ldr_cells)))
+        lines.append(" & HDR & " + " & ".join(hdr_cells) + r" \\")
+    lines += [
+        r"\bottomrule",
+        r"\end{tabular}%",
+        r"}",
+        rf"\caption{{{caption}}}",
+        rf"\label{{{label}}}",
+        r"\end{table*}",
     ]
     return "\n".join(lines) + "\n"
 
@@ -1299,6 +1474,18 @@ PAGE_TEMPLATE = """<title>l1_reinhard + logexp -- ATE &amp; PSNR by scene</title
 
 def main():
     df = pd.read_csv(RESULTS_CSV)
+
+    # Short-sequence runs (Dataset.short set -- see build_results_csv.py) evaluate a
+    # much shorter, easier excerpt of the sequence than the full run, so pooling them
+    # into the same per-(config, scene) mean as full-sequence runs would skew it.
+    # Exclude them from every aggregate table below; they still exist as individual
+    # rows in results.csv and can still be evaluated/backfilled by run_al_posteval.py.
+    if "is_short" in df.columns:
+        n_short = int(df["is_short"].sum())
+        if n_short:
+            print(f"Excluding {n_short} short-sequence run(s) from aggregate tables")
+        df = df[~df["is_short"]]
+
     scenes = sorted(df["scene"].unique())
     scene_labels = {s: s.replace("_", " ") for s in scenes}
 
@@ -1370,10 +1557,24 @@ def main():
     with open(psnr_across_path, "w") as f:
         f.write(psnr_across_models_table_latex(
             results, scenes,
-            r"Mean PSNR / $\mu$-PSNR (dB) $\uparrow$ across all scenes and runs. "
-            r"$\mu$-PSNR is only defined for the raw/HDR \texttt{raw\_l1\_logexp} "
-            r"``+ Our module'' config.",
+            r"Tracking and Rendering performance across SLAM frameworks trained "
+            r"over LDR and HDR images.",
             "tab:psnr_across_models",
+        ))
+
+    per_model_path = os.path.join(out_dir, "table_results_per_model_latex.txt")
+    with open(per_model_path, "w") as f:
+        f.write(results_per_model_table_latex(
+            results, scenes,
+            r"Tracking (ATE RMSE) and rendering (PSNR, SSIM, LPIPS, PSNR-$\mu$) "
+            r"metrics across all scenes and runs, comparing each SLAM framework's "
+            r"LDR baseline against our HDR module. Numbers in red superscript "
+            r"\textsuperscript{(\red{N})} indicate the number of scene tracking "
+            r"failures; the mean is computed among the succeeding runs. "
+            r"$^\dagger$As a sparse feature-based pipeline, ORB-SLAM2 omits our "
+            r"3DGS rendering module and its ``+ Our Module'' results reflect only "
+            r"our HDR adaptation.",
+            "tab:results_per_model",
         ))
 
     html = PAGE_TEMPLATE.format(
@@ -1400,6 +1601,7 @@ def main():
     print(f"Wrote {rend_per_scene_txt_path}")
     print(f"Wrote {ate_across_path}")
     print(f"Wrote {psnr_across_path}")
+    print(f"Wrote {per_model_path}")
 
 
 if __name__ == "__main__":
