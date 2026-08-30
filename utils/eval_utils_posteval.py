@@ -167,11 +167,16 @@ def eval_rendering(
 
         render_pkg = render(frame, gaussians, pipe, background, alpha_threshold=alpha_threshold)
         depth = render_pkg["depth"]
+        opacity = render_pkg["opacity"]
         gt_depth = torch.from_numpy(frame.depth).to(depth.device)
-        # H-3: Mask out invalid GT depth pixels (value == 0 means no measurement).
-        # Without this mask, unobserved pixels (depth=0) inflate the metric with the
-        # full rendered depth value as error.
-        valid_depth_mask = gt_depth > 0.01
+        # H-3: Mask out invalid GT depth pixels (value == 0 means no measurement) and
+        # low-opacity "hole" pixels where no/few Gaussians were rendered. depth is a
+        # raw alpha-weighted accumulation, not opacity-normalized (see
+        # gaussian_renderer.render), so it sits near 0 in holes even where gt_depth is
+        # a real multi-meter reading -- without this, such holes inflate the metric by
+        # meters per pixel. Same opacity > 0.95 threshold as
+        # get_loss_tracking_rgbd/get_median_depth in utils/slam_utils.py.
+        valid_depth_mask = (gt_depth > 0.01) & (opacity > 0.95).view(gt_depth.shape)
         if valid_depth_mask.any():
             dl1 = torch.abs(depth[valid_depth_mask] - gt_depth[valid_depth_mask]).mean()
         else:
@@ -287,10 +292,16 @@ def eval_rendering_both(
 
         render_pkg = render(frame, gaussians, pipe, background, alpha_threshold=alpha_threshold)
         depth = render_pkg["depth"]
+        opacity = render_pkg["opacity"]
         # depth is [1, H, W]; match that shape so the mask/subtraction broadcast correctly.
         gt_depth = torch.from_numpy(frame.depth).to(depth.device).unsqueeze(0)
-        # H-3: Mask invalid GT depth pixels so unobserved regions don't inflate the metric.
-        valid_depth_mask = gt_depth > 0.01
+        # H-3: Mask invalid GT depth pixels, and low-opacity "hole" pixels where no/few
+        # Gaussians were rendered -- depth is a raw alpha-weighted accumulation, not
+        # opacity-normalized, so it sits near 0 in holes even where gt_depth is a real
+        # reading, which otherwise inflates the metric by meters per hole pixel. Same
+        # opacity > 0.95 threshold as get_loss_tracking_rgbd/get_median_depth in
+        # utils/slam_utils.py.
+        valid_depth_mask = (gt_depth > 0.01) & (opacity > 0.95).view(gt_depth.shape)
         if valid_depth_mask.any():
             dl1 = torch.abs(depth[valid_depth_mask] - gt_depth[valid_depth_mask]).mean()
         else:

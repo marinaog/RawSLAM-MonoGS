@@ -1,3 +1,21 @@
+#!/usr/bin/env python3
+"""Backfill PSNR-mu and depth_l1 (and refresh PSNR/SSIM/LPIPS along the way) for
+runs recorded in results/results.csv, by re-running post_evaluation.py against
+each run's saved point cloud + estimated keyframe poses.
+
+Runs trained before PSNR-mu/depth_l1 existed (see
+gaussian_splatting/utils/image_utils.py) never wrote mean_psnr_mu/depth_l1 into
+their psnr/after_opt/final_result.json. By default this script only touches
+HDR/raw runs (color_space == "raw") to backfill mean_psnr_mu, since that metric
+has no LDR/srgb counterpart (no linear-HDR domain to compute it over) -- pass
+--include-ldr to also backfill depth_l1 (which is color-space-agnostic) for
+LDR/srgb runs. Runs that already have the relevant metric are skipped unless
+--force is given.
+
+Each run is a fresh `post_evaluation.py` subprocess -- same pattern runall.py uses
+for training runs -- so GPU memory/CUDA state never accumulates across the batch,
+and a crash in one run doesn't take down the rest.
+
 Usage:
     python run_al_posteval.py                # backfill every HDR run missing mean_psnr_mu
     python run_al_posteval.py --include-ldr   # also backfill depth_l1 for LDR/srgb runs
@@ -6,6 +24,8 @@ Usage:
     python run_al_posteval.py --force         # re-run even if already backfilled
     python run_al_posteval.py --ablation-only # only configs A/B/C/D/F/I/R, i.e. the
                                                # HDR side of results/table_ablation_latex.txt
+    python run_al_posteval.py --configs A,R   # only the configs table_results.txt needs
+                                               # on the HDR side (Vanilla HDR, Ours (HDR))
 """
 import argparse
 import json
@@ -16,7 +36,7 @@ import sys
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from scripts.generate_config_report import ABLATION_ROWS, SSIM_WEIGHT_ROWS, build_masks
+from scripts.generate_config_report import ABLATION_ROWS, CONFIG_DESC, SSIM_WEIGHT_ROWS, build_masks
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 RESULTS_CSV = os.path.join(ROOT, "results", "results.csv")
@@ -27,10 +47,11 @@ ABLATION_HDR_CONFIGS = sorted({row[3] for row in ABLATION_ROWS + SSIM_WEIGHT_ROW
 
 
 def already_backfilled(scene, experiment_folder, raw):
-    """HDR/raw runs are considered done once mean_psnr_mu is present (the metric
-    --include-ldr isn't needed for); LDR/srgb runs -- only ever touched with
-    --include-ldr -- are considered done once depth_l1 is present instead, since
-    they have no mean_psnr_mu to check."""
+    """HDR/raw runs are considered done once both mean_psnr_mu and depth_l1 are
+    present (a run backfilled before depth_l1 existed has mean_psnr_mu but not
+    depth_l1, and still needs re-processing). LDR/srgb runs -- only ever touched
+    with --include-ldr -- are considered done once depth_l1 is present, since they
+    have no mean_psnr_mu to check."""
     path = os.path.join(
         ROOT, "results", "datasets_rawslam", scene, experiment_folder,
         "psnr", "after_opt", "final_result.json",
@@ -39,7 +60,7 @@ def already_backfilled(scene, experiment_folder, raw):
         return False
     with open(path) as f:
         data = json.load(f)
-    return ("mean_psnr_mu" in data) if raw else ("depth_l1" in data)
+    return ("mean_psnr_mu" in data and "depth_l1" in data) if raw else ("depth_l1" in data)
 
 
 def main():
@@ -60,6 +81,13 @@ def main():
              f"({', '.join(ABLATION_HDR_CONFIGS)}), instead of every HDR/raw run. Combined with "
              f"--include-ldr, the LDR side is not restricted -- --ablation-only only names HDR configs.",
     )
+    parser.add_argument(
+        "--configs", type=str, default=None,
+        help="Comma-separated CONFIG_DESC keys (e.g. 'A,R') to restrict to, instead of "
+             "every HDR/raw run -- e.g. table_results.txt's HDR rows only need A (Vanilla "
+             "HDR) and R (Ours (HDR)). Combines with --ablation-only/--include-ldr as an "
+             "additional AND filter, not a replacement for them.",
+    )
     args = parser.parse_args()
 
     df = pd.read_csv(RESULTS_CSV)
@@ -71,6 +99,18 @@ def main():
             keep |= masks[key]
         df = df[keep]
         print(f"--ablation-only: restricting to configs {ABLATION_HDR_CONFIGS}")
+
+    if args.configs:
+        keys = [k.strip() for k in args.configs.split(",") if k.strip()]
+        unknown = [k for k in keys if k not in CONFIG_DESC]
+        if unknown:
+            parser.error(f"Unknown config key(s): {', '.join(unknown)}. Valid keys: {', '.join(sorted(CONFIG_DESC))}")
+        masks = build_masks(df)
+        keep = pd.Series(False, index=df.index)
+        for key in keys:
+            keep |= masks[key]
+        df = df[keep]
+        print(f"--configs: restricting to configs {keys}")
 
     if not args.include_ldr:
         df = df[df.color_space == "raw"]

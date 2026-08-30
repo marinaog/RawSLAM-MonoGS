@@ -8,6 +8,7 @@ Usage:
 """
 
 import csv
+import re
 from pathlib import Path
 
 import yaml
@@ -15,6 +16,18 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 DATASETS_DIR = ROOT / "results" / "datasets_rawslam"
 OUT_CSV = ROOT / "results" / "results.csv"
+WANDB_DIR = ROOT / "wandb"
+
+# slam.py never writes System FPS to disk under results/ (see utils/eval_utils.py --
+# only psnr/ssim/lpips make it into final_result.json); it only Log()s "Total FPS"
+# to stdout, tagged "Eval". wandb captures that stdout into files/output.log for
+# every run, so that's the only place it survives.
+FPS_RE = re.compile(r"Total FPS\s+([0-9eE.+-]+)")
+RUN_TIMESTAMP_RE = re.compile(r"\d{8}_\d{6}")
+# output.log is a raw capture of rich's console output, so "Total FPS" and the
+# number are separated by a raw ANSI color-code escape sequence (e.g.
+# "\x1b[1;36m"), not just whitespace -- strip those before matching FPS_RE.
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 # Baseline runs: srgb, loss=l1, use_logexp=False, use_grad_weight=False, use_ssim=True.
 # These predate the current results/datasets_rawslam layout (no config.yml/psnr folder
@@ -113,6 +126,52 @@ def load_json(path: Path):
         return json.load(f)
 
 
+def build_wandb_fps_index():
+    """Map each run's results/ save dir (relative to ROOT, e.g.
+    "results/datasets_rawslam/kitchen/kitchen_raw_l1_2") to the "Total FPS" value
+    logged in its wandb run folder.
+
+    slam.py passes the full training config -- including the just-computed
+    Results.save_dir -- to wandb.init(config=...), so every wandb run's saved
+    files/config.yaml records exactly which results/ folder it belongs to. That's
+    the join key back to the rows scanned in main(), since results/ itself never
+    stores FPS (see FPS_RE comment above).
+
+    Runs are processed oldest-to-newest (by the timestamp embedded in the run
+    folder name, not folder-name string order -- "offline-run-..." vs "run-..."
+    sort differently otherwise), so a later duplicate run against the same
+    save_dir (e.g. a resumed run after a crash) overwrites an earlier one only
+    when it actually reached the FPS line; a crashed rerun with no FPS never
+    clobbers a good earlier value.
+    """
+    index = {}
+    if not WANDB_DIR.exists():
+        return index
+
+    def sort_key(run_dir):
+        m = RUN_TIMESTAMP_RE.search(run_dir.name)
+        return m.group(0) if m else run_dir.name
+
+    run_dirs = sorted(
+        list(WANDB_DIR.glob("run-*")) + list(WANDB_DIR.glob("offline-run-*")),
+        key=sort_key,
+    )
+    for run_dir in run_dirs:
+        config_path = run_dir / "files" / "config.yaml"
+        output_log_path = run_dir / "files" / "output.log"
+        if not config_path.exists() or not output_log_path.exists():
+            continue
+        save_dir = get(load_yaml(config_path), "Results", "value", "save_dir")
+        if not save_dir:
+            continue
+        text = ANSI_RE.sub("", output_log_path.read_text(errors="replace"))
+        matches = FPS_RE.findall(text)
+        if not matches:
+            continue
+        index[save_dir] = float(matches[-1])
+    return index
+
+
 def build_baseline_rows():
     rows = []
     for scene, runs in BASELINE_DATA.items():
@@ -139,6 +198,7 @@ def build_baseline_rows():
                 "psnr_raw": "",
                 "psnr_mu": "",
                 "depth_l1": "",
+                "fps": "",
                 "is_short": False,
             })
     return rows
@@ -160,6 +220,8 @@ def _scan_exp_dirs(scene_dir: Path):
 
 
 def main():
+    fps_index = build_wandb_fps_index()
+
     rows = []
     for scene_dir in sorted(DATASETS_DIR.iterdir()):
         if not scene_dir.is_dir():
@@ -197,6 +259,7 @@ def main():
 
             recon = load_json(exp_dir / "psnr" / "after_opt" / "final_result.json")
             stats = load_json(exp_dir / "plot" / "stats_final.json")
+            fps = fps_index.get(str(exp_dir.relative_to(ROOT)), "")
 
             rows.append({
                 "scene": scene,
@@ -220,6 +283,7 @@ def main():
                 "psnr_raw": recon.get("mean_psnr_raw", ""),
                 "psnr_mu": recon.get("mean_psnr_mu", ""),
                 "depth_l1": recon.get("depth_l1", ""),
+                "fps": fps,
                 "is_short": is_short,
             })
 
@@ -230,7 +294,7 @@ def main():
         "color_space", "loss", "use_logexp", "use_perceptual_transform",
         "use_grad_weight", "grad_weight_type", "use_ssim_specified", "use_ssim",
         "use_mlp", "feature_lr", "ate_rmse", "psnr", "ssim", "lpips", "psnr_raw", "psnr_mu",
-        "depth_l1", "is_short",
+        "depth_l1", "fps", "is_short",
     ]
 
     rows.sort(key=lambda r: (r["scene"], r["base_config"], r["run_index"]))
@@ -243,9 +307,11 @@ def main():
     print(f"Wrote {len(rows)} rows to {OUT_CSV}")
     missing_recon = sum(1 for r in rows if r["psnr"] == "")
     missing_stats = sum(1 for r in rows if r["ate_rmse"] == "")
+    missing_fps = sum(1 for r in rows if r["fps"] == "")
     n_short = sum(1 for r in rows if r["is_short"])
     print(f"Rows missing reconstruction metrics: {missing_recon}")
     print(f"Rows missing ate_rmse: {missing_stats}")
+    print(f"Rows missing fps (no matching wandb run found): {missing_fps}")
     print(f"Short-sequence runs (is_short=True, excluded from generate_config_report.py's aggregate tables): {n_short}")
 
 

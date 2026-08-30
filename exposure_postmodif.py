@@ -10,9 +10,9 @@ import matplotlib.pyplot as plt
 # CONFIGURATION - CHANGE THESE TO YOUR PATHS
 # ==========================================
 scene = "candles" #"nerdy_robot"
-num = "00010"
+num = "00141"
 HDR_IMAGE_PATH = f"comparison_results/{scene}/short_1063_1208{scene}_raw_l1reinhard_logexp_max_grad_weight_ssimTrue_2/raw/{num}.png"  # Or 16-bit .png
-LDR_IMAGE_PATH = f"comparison_results/{scene}/short_1063_1208{scene}_raw_l1reinhard_logexp_max_grad_weight_ssimTrue_2/srgb/{num}.png"  # Standard 8-bit image
+LDR_IMAGE_PATH = f"comparison_results/{scene}/short_1063_1208{scene}_srgb_l1reinhard_logexp_max_grad_weight_3/{num}.png"  # Standard 8-bit image
 
 #HDR_IMAGE_PATH = f"comparison_results/{scene}/{scene}_raw_l1reinhard_logexp_max_grad_weight_ssimTrue/raw/{num}.png"  # Or 16-bit .png
 #LDR_IMAGE_PATH = f"comparison_results/{scene}/{scene}_srgb_l1reinhard_logexp_max_grad_weight/{num}.png"  # Standard 8-bit image

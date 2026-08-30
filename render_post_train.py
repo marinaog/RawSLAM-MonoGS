@@ -27,17 +27,17 @@ def main(scene, rawnum, ldrnum, baseline, short_range=None, single=False):
         ldrnum=""
     short_prefix = f"short_{short_range[0]}_{short_range[1]}" if short_range else ""
     paths = [
-        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_{CONFIGS['raw']}{rawnum}",
-        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_{CONFIGS['srgb']}{ldrnum}",
+    #    f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_{CONFIGS['raw']}{rawnum}",
+    #    f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_{CONFIGS['srgb']}{ldrnum}",
     #    f"results/datasets_rawslam/{scene}/{scene}_{CONFIGS['baseline']}{baseline}",
     ]
     # slam.py names short-run dirs "short_{start}_{end}{scene}_..." (slam.py:311),
     # not "short_{scene}_...", so that prefix must be reconstructed here too.
-    #paths = [
-     #   f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_raw_l1reinhard_logexp_max_grad_weight_ssimTrue_2",
-      #  f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_srgb_l1reinhard_logexp_max_grad_weight_3",
-#        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_srgb_l1",
-    #]
+    paths = [
+        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_raw_l1reinhard_logexp_max_grad_weight_ssimTrue",
+        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_srgb_l1reinhard_logexp_max_grad_weight_4",
+        f"results/datasets_rawslam/{scene}/{short_prefix}{scene}_srgb_l1",
+    ]
     scene_base = scene
     output_base = Path(f"comparison_results/{scene}")
     num_frames_to_save = 15
@@ -210,10 +210,11 @@ def main(scene, rawnum, ldrnum, baseline, short_range=None, single=False):
 
 if __name__ == "__main__":
     scenes = [
-        "bottles", "boxes", "cabin", "candles", "christmas",
-        "coat_rack", "coffee", "kitchen", "nerdy_robot", "small_city",
+        "christmas",
+        "coat_rack", 
     ]
-    main("christmas", None, None, 0, short_range=(901, 1006), single=False)
+    main("bottles", 1, 1, 0, short_range=None, single=False)
+    #main("christmas", 1, 3, 0, short_range=None, single=False)
     #for scene in scenes:
     #    scene_dir = DATASETS_DIR / scene
     #    suffixes = {}
@@ -225,9 +226,8 @@ if __name__ == "__main__":
     #            continue
     #        run_index, _ = best
     #        suffixes[label] = suffix_for_run_index(run_index)
-#
-    #    if missing:
     #        print(f"Skipping {scene}: no runs found for {missing}")
+    #    if missing:
     #        continue
 #
     #    main(scene, suffixes["raw"], suffixes["srgb"], suffixes["baseline"])

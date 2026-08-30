@@ -15,6 +15,7 @@ from pathlib import Path
 import build_results_csv
 import generate_ablation_plot
 import generate_config_report
+import generate_fps_per_config
 
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS_CSV = ROOT / "results" / "results.csv"
@@ -42,6 +43,7 @@ def main():
 
     generate_config_report.main()
     generate_ablation_plot.main()
+    generate_fps_per_config.main()
 
 
 if __name__ == "__main__":

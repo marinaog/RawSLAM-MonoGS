@@ -6,12 +6,11 @@ import os
 # CONFIGURATION
 # ==========================================
 OUTPUT_DIR = "final_image"
-num="00044"
-RAW_IMAGE_PATH = f"comparison_results/candles/short_1063_1208candles_raw_l1reinhard_logexp_max_grad_weight_ssimTrue_2/raw/{num}.png"
-SRGB_IMAGE_PATH = f"comparison_results/candles/short_1063_1208candles_srgb_l1reinhard_logexp_max_grad_weight_3/{num}.png"
+LEFT_IMAGE_PATH = "final_image/raw_0_comparisonresults_cut.png"
+RIGHT_IMAGE_PATH = "final_image/rawsrgb_0_comparisonresults_cut.png"
+OUT_NAME = "main.png"
+OUT_NAME_TL_BR = "main2.png"
 
-LEFT_EXPOSURE = 2.88
-RIGHT_EXPOSURE = 1.0
 LINE_THICKNESS = 4
 # ==========================================
 
@@ -27,11 +26,6 @@ def load_as_float(path):
     return img
 
 
-def apply_exposure(img_float, multiplier):
-    """Same transform as run_demo_1_exposure: linear multiply + clip."""
-    return np.clip(img_float * multiplier, 0.0, 1.0)
-
-
 def diagonal_split(left_img, right_img):
     """Combine two same-shaped images along a diagonal from the bottom-left corner
     to the top-right corner. The upper-left triangle (containing the top-left
@@ -45,17 +39,24 @@ def diagonal_split(left_img, right_img):
     return np.where(mask, left_img, right_img)
 
 
-def make_comparison(image_path, out_name):
-    img_float = load_as_float(image_path)
+def diagonal_split_tl_br(left_img, right_img):
+    """Combine two same-shaped images along a diagonal from the top-left corner
+    to the bottom-right corner. The lower-left triangle (containing the whole
+    left edge) comes from `left_img`; the upper-right triangle (containing the
+    whole right edge) comes from `right_img`."""
+    h, w = left_img.shape[:2]
+    xx, yy = np.meshgrid(np.arange(w), np.arange(h))
+    # Line from (0, 0) to (w-1, h-1): x/w < y/h selects the lower-left triangle.
+    mask = (xx.astype(np.float32) / w) < (yy.astype(np.float32) / h)
+    mask = mask[..., None]
+    return np.where(mask, left_img, right_img)
 
-    left_exposed = apply_exposure(img_float, LEFT_EXPOSURE)
-    right_exposed = apply_exposure(img_float, RIGHT_EXPOSURE)
 
-    combined_float = diagonal_split(left_exposed, right_exposed)
+def make_comparison(left_img, right_img, out_name, split_fn, line_points):
+    combined_float = split_fn(left_img, right_img)
     combined_uint8 = (combined_float * 255.0).round().astype(np.uint8)
 
-    h, w = combined_uint8.shape[:2]
-    cv2.line(combined_uint8, (0, h - 1), (w - 1, 0), (255, 255, 255), LINE_THICKNESS, cv2.LINE_AA)
+    cv2.line(combined_uint8, *line_points, (255, 255, 255), LINE_THICKNESS, cv2.LINE_AA)
 
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     out_path = os.path.join(OUTPUT_DIR, out_name)
@@ -64,5 +65,11 @@ def make_comparison(image_path, out_name):
 
 
 if __name__ == "__main__":
-    make_comparison(RAW_IMAGE_PATH, f"raw_{num}_main.png")
-    make_comparison(SRGB_IMAGE_PATH, f"srgb_{num}_main.png")
+    left_img = load_as_float(LEFT_IMAGE_PATH)
+    right_img = load_as_float(RIGHT_IMAGE_PATH)
+    if left_img.shape != right_img.shape:
+        raise ValueError(f"Shape mismatch: {LEFT_IMAGE_PATH} is {left_img.shape}, {RIGHT_IMAGE_PATH} is {right_img.shape}")
+
+    h, w = left_img.shape[:2]
+    make_comparison(left_img, right_img, OUT_NAME, diagonal_split, ((0, h - 1), (w - 1, 0)))
+    make_comparison(left_img, right_img, OUT_NAME_TL_BR, diagonal_split_tl_br, ((0, 0), (w - 1, h - 1)))

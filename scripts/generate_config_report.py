@@ -24,15 +24,21 @@ Reads results/results.csv (built by build_results_csv.py) and writes:
                                  (cm) column trails LPIPS, both LDR and HDR rows, "-"
                                  until backfilled -- see run_al_posteval.py's
                                  --include-ldr flag)
-    results/table_results_ate_per_scene.txt  (same row set as table_results.txt plus
-                                 Droid-W/ORB-SLAM 2 (ATE-only, published numbers),
-                                 ATE RMSE (cm) averaged across runs only -- not
-                                 across scenes -- one column per scene)
-    results/table_results_rend_per_scene.txt  (MonoGS/Ours (LDR)/Vanilla HDR/Ours
-                                 (HDR) only -- no per-scene rendering breakdown for
-                                 the external methods; PSNR/SSIM/LPIPS per method
-                                 (plus mu-PSNR for the two HDR methods) averaged
-                                 across runs only, one column per scene)
+    results/table_results_ate_across_models_per_scene.txt  (same row set as
+                                 table_results.txt plus Droid-W/ORB-SLAM 2 (ATE-only,
+                                 published numbers), ATE RMSE (cm) averaged across runs
+                                 only -- not across scenes -- one column per scene;
+                                 Droid-W and ORB-SLAM 2 are both excluded from the
+                                 best-3 ranking/coloring, see
+                                 RESULTS_ATE_PER_SCENE_UNRANKED_ROWS)
+    results/table_results_rend_across_models_per_scene.txt  (Droid-W/SplaTAM/
+                                 Gaussian SLAM/MonoGS/Ours (LDR) on the LDR side,
+                                 Droid-W (HDR)/SplaTAM (HDR)/Gaussian SLAM (HDR)/
+                                 Vanilla HDR/Ours (HDR) on the HDR side -- each side
+                                 leads with the external methods, in the same order;
+                                 PSNR/SSIM/LPIPS/Depth L1 (cm) per method (plus mu-PSNR
+                                 for the HDR methods) averaged across runs only, one
+                                 column per scene)
     results/table_ate_across_models_latex.txt  (Model | Baseline | + Our module | Diff,
                                                   mean ATE RMSE (cm) across scenes/runs)
     results/table_psnr_across_models_latex.txt (Model | Baseline PSNR | + Our module
@@ -446,16 +452,16 @@ def _toggle_cell(is_on):
 
 
 def _metric_cells(s, side, color_maps):
-    cells = [_fmt_num_colored(s["ate_cm"], 2, color_maps[(side, "ate_cm")].get(s["ate_cm"]))]
-    if side == "hdr":
-        # PSNR-mu only exists in the linear-HDR domain -- no LDR/srgb counterpart,
-        # so it's inserted here (left of PSNR) for the HDR block only.
-        cells.append(_fmt_num_colored(s["psnr_mu"], 2, color_maps[(side, "psnr_mu")].get(s["psnr_mu"])))
-    cells += [
+    cells = [
+        _fmt_num_colored(s["ate_cm"], 2, color_maps[(side, "ate_cm")].get(s["ate_cm"])),
         _fmt_num_colored(s["psnr"], 2, color_maps[(side, "psnr")].get(s["psnr"])),
         _fmt_num_colored(s["ssim"], 3, color_maps[(side, "ssim")].get(s["ssim"])),
         _fmt_num_colored(s["lpips"], 3, color_maps[(side, "lpips")].get(s["lpips"])),
     ]
+    if side == "hdr":
+        # PSNR-mu only exists in the linear-HDR domain -- no LDR/srgb counterpart,
+        # so it's appended here (rightmost) for the HDR block only.
+        cells.append(_fmt_num_colored(s["psnr_mu"], 2, color_maps[(side, "psnr_mu")].get(s["psnr_mu"])))
     return cells
 
 
@@ -475,7 +481,7 @@ def ablation_latex(stats):
         r"\toprule",
         r"\multicolumn{4}{c}{\textbf{Config}} & \multicolumn{4}{c}{\textbf{LDR}} & \multicolumn{5}{c}{\textbf{HDR}} \\",
         r"\cmidrule(lr){1-4} \cmidrule(lr){5-8} \cmidrule(lr){9-13}",
-        r"+ Weight & + $L_{\text{SSIM}}$ & + L1-Reinhard & + log reparam. & ATE RMSE (cm)$\downarrow$ & PSNR (dB)$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ & ATE RMSE (cm)$\downarrow$ & PSNR-$\mu$ (dB)$\uparrow$ & PSNR (dB)$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ \\ \midrule",
+        r"+ Weight & + $L_{\text{SSIM}}$ & + L1-Reinhard & + log reparam. & ATE RMSE (cm)$\downarrow$ & PSNR (dB)$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ & ATE RMSE (cm)$\downarrow$ & PSNR (dB)$\uparrow$ & SSIM$\uparrow$ & LPIPS$\downarrow$ & PSNR-$\mu$ (dB)$\uparrow$ \\ \midrule",
     ]
     n_ablation_rows = len(ABLATION_ROWS)
     for i, (reinhard, logexp, ldr_key, hdr_key) in enumerate(ABLATION_ROWS):
@@ -626,10 +632,12 @@ def ablation_latex_per_scene(results, scenes, scene_labels):
 # to on, so it's not called out explicitly. Vanilla HDR is A: the raw mirror
 # of K (plain l1, no log-reparam, no grad-weight), where an unset use_ssim
 # defaults to *off* -- the opposite default from srgb -- so A has no SSIM
-# term. Q and R are our best LDR and HDR configs.
+# term. O and R are our best LDR and HDR configs -- both are the all-toggles-on
+# row of their respective ablation block (L1-Reinhard + log reparam + SSIM +
+# max grad weight).
 RESULTS_TABLE_CONFIG_KEYS = {
     "MonoGS": "K",
-    "Ours (LDR)": "Q",
+    "Ours (LDR)": "O",
     "Vanilla HDR": "A",
     "Ours (HDR)": "R",
 }
@@ -637,8 +645,8 @@ RESULTS_TABLE_LDR_ROWS = ["MonoGS", "SplaTAM", "Gaussian SLAM", "Ours (LDR)"]
 RESULTS_TABLE_HDR_ROWS = ["Vanilla HDR", "Ours (HDR)"]
 # Published numbers for other methods (not in results.csv) -- never highlighted.
 RESULTS_TABLE_EXTERNAL_STATS = {
-    "SplaTAM": {"ate_cm": 89.29, "psnr": 19.1540, "ssim": 0.7077, "lpips": 0.404},
-    "Gaussian SLAM": {"ate_cm": 86.93, "psnr": 21.8694, "ssim": 0.8033, "lpips": 0.3835},
+    "SplaTAM": {"ate_cm": 89.29, "psnr": 19.1540, "ssim": 0.7077, "lpips": 0.404, "depth_l1_cm": 91.42},
+    "Gaussian SLAM": {"ate_cm": 86.93, "psnr": 21.86, "ssim": 0.803, "lpips": 0.384, "depth_l1_cm": 55.46},
 }
 # \cite{} key for rows naming another method's published numbers -- not applied to
 # our own rows (Ours (LDR)/Vanilla HDR/Ours (HDR)).
@@ -872,63 +880,112 @@ def ate_per_scene_table_latex(results, scene_order, scene_labels, caption, label
     return "\n".join(lines) + "\n"
 
 
-# Rendering-metric rows for table_results_rend_per_scene.txt. Same own-config
-# methods as results_table_latex (RESULTS_TABLE_CONFIG_KEYS) plus SplaTAM/Gaussian
-# SLAM/Droid-W (external methods with a published per-scene rendering breakdown,
-# see RESULTS_REND_PER_SCENE_EXTERNAL below) -- ORB-SLAM 2 has none, so it's left
-# out here.
-RESULTS_REND_PER_SCENE_LDR_METHODS = ["MonoGS", "SplaTAM", "Gaussian SLAM", "Droid-W", "Ours (LDR)"]
-RESULTS_REND_PER_SCENE_HDR_METHODS = ["Vanilla HDR", "Ours (HDR)"]
+# Rendering-metric rows for table_results_rend_across_models_per_scene.txt. Same
+# own-config methods as results_table_latex (RESULTS_TABLE_CONFIG_KEYS) plus
+# SplaTAM/Gaussian SLAM/Droid-W (external methods with a published per-scene
+# rendering breakdown, see RESULTS_REND_PER_SCENE_EXTERNAL below) -- ORB-SLAM 2
+# has none, so it's left out here. Droid-W leads the LDR row order; MonoGS sits
+# directly above Ours (LDR).
+RESULTS_REND_PER_SCENE_LDR_METHODS = ["Droid-W", "SplaTAM", "Gaussian SLAM", "MonoGS", "Ours (LDR)"]
+# HDR mirrors of Droid-W/SplaTAM/Gaussian SLAM (see the "_HDR" entries in
+# RESULTS_REND_PER_SCENE_EXTERNAL) lead the HDR block, same order as the LDR
+# side, followed by Vanilla HDR/Ours (HDR).
+RESULTS_REND_PER_SCENE_HDR_METHODS = ["Droid-W_HDR", "SplaTAM_HDR", "Gaussian SLAM_HDR", "Vanilla HDR", "Ours (HDR)"]
+# Excluded from the best-3 ranking/coloring (and never colored itself) -- an external
+# feature-based tracking reference rather than a direct photometric 3DGS baseline,
+# same rationale as RESULTS_ATE_PER_SCENE_UNRANKED_ROWS.
+RESULTS_REND_PER_SCENE_UNRANKED_METHODS = ["Droid-W", "Droid-W_HDR"]
 # (field key into compute_results' per-scene dict, decimals, Metric-column label).
+# depth_l1_mean is in meters (like compute_results' per-scene dict) and gets the
+# same *100 -> cm conversion as ate_mean, applied in raw_value below.
 RESULTS_REND_PER_SCENE_METRICS = [
     ("psnr_mean", 2, r"PSNR $\uparrow$"),
     ("ssim_mean", 3, r"SSIM $\uparrow$"),
     ("lpips_mean", 3, r"LPIPS $\downarrow$"),
+    ("depth_l1_mean", 2, r"Depth $L_1$ (cm) $\downarrow$"),
 ]
 # mu-PSNR (mu-law, linear-HDR-domain metric) has no LDR/srgb counterpart -- only
 # appended under the HDR methods, not the LDR ones.
 RESULTS_REND_PER_SCENE_HDR_ONLY_METRIC = ("psnr_mu_mean", 2, r"PSNR-$\mu$ $\uparrow$")
 # lower-is-better per metric field, same convention as FIELD_LOWER_IS_BETTER.
-RESULTS_REND_PER_SCENE_LOWER_IS_BETTER = {"psnr_mean": False, "ssim_mean": False, "lpips_mean": True, "psnr_mu_mean": False}
+RESULTS_REND_PER_SCENE_LOWER_IS_BETTER = {
+    "psnr_mean": False, "ssim_mean": False, "lpips_mean": True, "depth_l1_mean": True, "psnr_mu_mean": False,
+}
 # SplaTAM/Gaussian SLAM/Droid-W's published per-scene rendering metrics
 # (PSNR/SSIM/LPIPS) -- "FAIL" marks a scene where the published run failed to
 # track / diverged (same SplaTAM scenes as RESULTS_ATE_PER_SCENE_EXTERNAL["SplaTAM"]).
 RESULTS_REND_PER_SCENE_EXTERNAL = {
     "SplaTAM": {
-        "cabin": {"psnr_mean": 19.8333, "ssim_mean": 0.7477, "lpips_mean": 0.396},
-        "bottles": {"psnr_mean": 17.6700, "ssim_mean": 0.6753, "lpips_mean": 0.3987},
-        "boxes": {"psnr_mean": 19.6567, "ssim_mean": 0.7477, "lpips_mean": 0.3277},
-        "christmas": {"psnr_mean": 18.6567, "ssim_mean": 0.6493, "lpips_mean": 0.4703},
-        "coffee": {"psnr_mean": "FAIL", "ssim_mean": "FAIL", "lpips_mean": "FAIL"},
-        "nerdy_robot": {"psnr_mean": 20.4533, "ssim_mean": 0.8120, "lpips_mean": 0.2570},
-        "small_city": {"psnr_mean": "FAIL", "ssim_mean": "FAIL", "lpips_mean": "FAIL"},
-        "candles": {"psnr_mean": "FAIL", "ssim_mean": "FAIL", "lpips_mean": "FAIL"},
-        "kitchen": {"psnr_mean": 22.2533, "ssim_mean": 0.7197, "lpips_mean": 0.5107},
-        "coat_rack": {"psnr_mean": 15.5550, "ssim_mean": 0.6025, "lpips_mean": 0.4675},
+        "coffee": {"psnr_mean": "FAIL", "ssim_mean": "FAIL", "lpips_mean": "FAIL", "depth_l1_mean": "FAIL"},
+        "small_city": {"psnr_mean": "FAIL", "ssim_mean": "FAIL", "lpips_mean": "FAIL", "depth_l1_mean": "FAIL"},
+        "candles": {"psnr_mean": "FAIL", "ssim_mean": "FAIL", "lpips_mean": "FAIL", "depth_l1_mean": "FAIL"},
+        "bottles": {"psnr_mean": 17.6700, "ssim_mean": 0.6753, "lpips_mean": 0.3987, "depth_l1_mean": 1.4297},
+        "boxes": {"psnr_mean": 19.6567, "ssim_mean": 0.7477, "lpips_mean": 0.3277, "depth_l1_mean": 0.8924},
+        "cabin": {"psnr_mean": 19.8333, "ssim_mean": 0.7477, "lpips_mean": 0.3963, "depth_l1_mean": 0.4290},
+        "christmas": {"psnr_mean": 18.6567, "ssim_mean": 0.6493, "lpips_mean": 0.4703, "depth_l1_mean": 0.2488},
+        "coat_rack": {"psnr_mean": 15.3833, "ssim_mean": 0.5933, "lpips_mean": 0.4767, "depth_l1_mean": 1.9216},
+        "kitchen": {"psnr_mean": 22.2533, "ssim_mean": 0.7197, "lpips_mean": 0.5107, "depth_l1_mean": 1.9872},
+        "nerdy_robot": {"psnr_mean": 20.4533, "ssim_mean": 0.8120, "lpips_mean": 0.2570, "depth_l1_mean": 0.4291},
+
+    },
+    "SplaTAM_HDR": {
+        "bottles": {"psnr_mean": 14.18, "psnr_mu_mean": 18.97, "ssim_mean": 0.470, "lpips_mean": 0.562, "depth_l1_mean": 1.3389},
+        "boxes": {"psnr_mean": 17.17, "psnr_mu_mean": 22.45, "ssim_mean": 0.617, "lpips_mean": 0.453, "depth_l1_mean": 0.6496},
+        "cabin": {"psnr_mean": 16.36, "psnr_mu_mean": 20.97, "ssim_mean": 0.553, "lpips_mean": 0.601, "depth_l1_mean": 0.4933},
+        "candles": {"psnr_mean": 17.72, "psnr_mu_mean": 17.57, "ssim_mean": 0.622, "lpips_mean": 0.481, "depth_l1_mean": 0.6121},
+        "christmas": {"psnr_mean": 14.78, "psnr_mu_mean": 15.60, "ssim_mean": 0.438, "lpips_mean": 0.677, "depth_l1_mean": 0.2682},
+        "coat_rack": {"psnr_mean": 14.44, "psnr_mu_mean": 17.93, "ssim_mean": 0.531, "lpips_mean": 0.535, "depth_l1_mean": 1.7579},
+        "coffee": {"psnr_mean": 16.68, "psnr_mu_mean": 20.20, "ssim_mean": 0.598, "lpips_mean": 0.491, "depth_l1_mean": 0.8863},
+        "kitchen": {"psnr_mean": 20.80, "psnr_mu_mean": 16.05, "ssim_mean": 0.620, "lpips_mean": 0.616, "depth_l1_mean": 1.8506},
+        "nerdy_robot": {"psnr_mean": 17.69, "psnr_mu_mean": 21.76, "ssim_mean": 0.678, "lpips_mean": 0.399, "depth_l1_mean": 0.4478},
+        "small_city": {"psnr_mean": 17.62, "psnr_mu_mean": 19.70, "ssim_mean": 0.681, "lpips_mean": 0.372, "depth_l1_mean": 1.5743},
     },
     "Gaussian SLAM": {
-        "bottles": {"psnr_mean": 20.7064, "ssim_mean": 0.8015, "lpips_mean": 0.3598},
-        "boxes": {"psnr_mean": 23.5431, "ssim_mean": 0.8470, "lpips_mean": 0.3197},
-        "cabin": {"psnr_mean": 23.3470, "ssim_mean": 0.8348, "lpips_mean": 0.4085},
-        "candles": {"psnr_mean": "FAIL", "ssim_mean": "FAIL", "lpips_mean": "FAIL"},
-        "christmas": {"psnr_mean": 21.3350, "ssim_mean": 0.7775, "lpips_mean": 0.3880},
-        "coat_rack": {"psnr_mean": 20.7959, "ssim_mean": 0.8283, "lpips_mean": 0.3352},
-        "coffee": {"psnr_mean": 21.1641, "ssim_mean": 0.7907, "lpips_mean": 0.4074},
-        "kitchen": {"psnr_mean": 21.4459, "ssim_mean": 0.7286, "lpips_mean": 0.4795},
-        "nerdy_robot": {"psnr_mean": 23.3231, "ssim_mean": 0.8663, "lpips_mean": 0.3019},
-        "small_city": {"psnr_mean": 21.5677, "ssim_mean": 0.7629, "lpips_mean": 0.4326},
+        "bottles": {"psnr_mean": 20.7064, "ssim_mean": 0.8015, "lpips_mean": 0.3598, "depth_l1_mean": 0.6641},
+        "boxes": {"psnr_mean": 23.5431, "ssim_mean": 0.8470, "lpips_mean": 0.3197, "depth_l1_mean": 0.3983},
+        "cabin": {"psnr_mean": 23.3470, "ssim_mean": 0.8348, "lpips_mean": 0.4085, "depth_l1_mean": 0.2756},
+        "christmas": {"psnr_mean": 21.3350, "ssim_mean": 0.7775, "lpips_mean": 0.3880, "depth_l1_mean": 0.1598},
+        "coat_rack": {"psnr_mean": 20.7959, "ssim_mean": 0.8283, "lpips_mean": 0.3352, "depth_l1_mean": 0.8758},
+        "coffee": {"psnr_mean": 21.1641, "ssim_mean": 0.7907, "lpips_mean": 0.4074, "depth_l1_mean": 0.5097},
+        "kitchen": {"psnr_mean": 21.4459, "ssim_mean": 0.7286, "lpips_mean": 0.4795, "depth_l1_mean": 0.9422},
+        "nerdy_robot": {"psnr_mean": 23.3231, "ssim_mean": 0.8663, "lpips_mean": 0.3019, "depth_l1_mean": 0.3430},
+        "small_city": {"psnr_mean": 21.1044, "ssim_mean": 0.7550, "lpips_mean": 0.4518, "depth_l1_mean": 0.8233},
+    },
+    "Gaussian SLAM_HDR": {
+        "bottles": {"psnr_mean": 19.21, "psnr_mu_mean": 22.16, "ssim_mean": 0.727, "lpips_mean": 0.466, "depth_l1_mean": 0.745},
+        "boxes": {"psnr_mean": 20.46, "psnr_mu_mean": 24.97, "ssim_mean": 0.751, "lpips_mean": 0.447, "depth_l1_mean": 0.399},
+        "cabin": {"psnr_mean": 21.90, "psnr_mu_mean": 24.02, "ssim_mean": 0.782, "lpips_mean": 0.523, "depth_l1_mean": 0.262},
+        "candles": {"psnr_mean": 18.38, "psnr_mu_mean": 16.89, "ssim_mean": 0.651, "lpips_mean": 0.650, "depth_l1_mean": 0.200},
+        "christmas": {"psnr_mean": 20.38, "psnr_mu_mean": 16.48, "ssim_mean": 0.738, "lpips_mean": 0.516, "depth_l1_mean": 0.152},
+        "coat_rack": {"psnr_mean": 19.47, "psnr_mu_mean": 21.16, "ssim_mean": 0.761, "lpips_mean": 0.446, "depth_l1_mean": 0.879},
+        "coffee": {"psnr_mean": 19.95, "psnr_mu_mean": 21.89, "ssim_mean": 0.719, "lpips_mean": 0.525, "depth_l1_mean": 0.504},
+        "kitchen": {"psnr_mean": 17.88, "psnr_mu_mean": 14.64, "ssim_mean": 0.593, "lpips_mean": 0.744, "depth_l1_mean": 0.936},
+        "nerdy_robot": {"psnr_mean": 20.86, "psnr_mu_mean": 24.15, "ssim_mean": 0.800, "lpips_mean": 0.409, "depth_l1_mean": 0.324},
+        "small_city": {"psnr_mean": 19.33, "psnr_mu_mean": 20.79, "ssim_mean": 0.682, "lpips_mean": 0.562, "depth_l1_mean": 0.855},
     },
     "Droid-W": {
-        "cabin": {"psnr_mean": 19.9081, "ssim_mean": 0.6216, "lpips_mean": 0.5251},
-        "bottles": {"psnr_mean": 19.9081, "ssim_mean": 0.6216, "lpips_mean": 0.5251},
-        "boxes": {"psnr_mean": 19.4108, "ssim_mean": 0.6609, "lpips_mean": 0.4781},
-        "christmas": {"psnr_mean": 17.3412, "ssim_mean": 0.3696, "lpips_mean": 0.5636},
-        "nerdy_robot": {"psnr_mean": 18.6360, "ssim_mean": 0.6454, "lpips_mean": 0.5160},
-        "small_city": {"psnr_mean": 19.7320, "ssim_mean": 0.5673, "lpips_mean": 0.4626},
-        "candles": {"psnr_mean": 16.5971, "ssim_mean": 0.4498, "lpips_mean": 0.5870},
-        "kitchen": {"psnr_mean": 21.8718, "ssim_mean": 0.3701, "lpips_mean": 0.5556},
-        "coat_rack": {"psnr_mean": 16.5019, "ssim_mean": 0.5555, "lpips_mean": 0.5404},
-        "coffee": {"psnr_mean": "FAIL", "ssim_mean": "FAIL", "lpips_mean": "FAIL"},
+        "bottles": {"psnr_mean": 17.0726, "ssim_mean": 0.5599, "lpips_mean": 0.5321, "depth_l1_mean": 0.2892},
+        "boxes": {"psnr_mean": 19.4108, "ssim_mean": 0.6609, "lpips_mean": 0.4781, "depth_l1_mean": 0.2155},
+        "cabin": {"psnr_mean": 19.9081, "ssim_mean": 0.6216, "lpips_mean": 0.5251, "depth_l1_mean": 0.2301},
+        "candles": {"psnr_mean": 16.5971, "ssim_mean": 0.4498, "lpips_mean": 0.5870, "depth_l1_mean": 0.1270},
+        "christmas": {"psnr_mean": 17.3412, "ssim_mean": 0.3696, "lpips_mean": 0.5636, "depth_l1_mean": 0.2237},
+        "coat_rack": {"psnr_mean": 16.5019, "ssim_mean": 0.5555, "lpips_mean": 0.5404, "depth_l1_mean": 0.3507},
+        "kitchen": {"psnr_mean": 21.8666, "ssim_mean": 0.3704, "lpips_mean": 0.5543, "depth_l1_mean": 0.3435},
+        "nerdy_robot": {"psnr_mean": 18.6360, "ssim_mean": 0.6454, "lpips_mean": 0.5160, "depth_l1_mean": 0.1865},
+        "small_city": {"psnr_mean": 19.7320, "ssim_mean": 0.5673, "lpips_mean": 0.4626, "depth_l1_mean": 0.3046},
+        "coffee": {"psnr_mean": "FAIL", "ssim_mean": "FAIL", "lpips_mean": "FAIL", "depth_l1_mean": "FAIL"},
+    },
+    "Droid-W_HDR": {
+        "bottles": {"psnr_mean": 15.5715, "psnr_mu_mean": 19.24, "ssim_mean": 0.4584, "lpips_mean": 0.5736, "depth_l1_mean": 0.3151},
+        "boxes": {"psnr_mean": 17.1823, "psnr_mu_mean": 22.60, "ssim_mean": 0.5357, "lpips_mean": 0.5443, "depth_l1_mean": 0.1993},
+        "cabin": {"psnr_mean": 17.3533, "psnr_mu_mean": 20.08, "ssim_mean": 0.5116, "lpips_mean": 0.6358, "depth_l1_mean": 0.2786},
+        "candles": {"psnr_mean": 13.2939, "psnr_mu_mean": 18.44, "ssim_mean": 0.3400, "lpips_mean": 0.6361, "depth_l1_mean": 0.1323},
+        "christmas": {"psnr_mean": 15.0668, "psnr_mu_mean": 17.89, "ssim_mean": 0.2939, "lpips_mean": 0.5735, "depth_l1_mean": 0.2106},
+        "coat_rack": {"psnr_mean": 14.8401, "psnr_mu_mean": 17.78, "ssim_mean": 0.4373, "lpips_mean": 0.6222, "depth_l1_mean": 0.3368},
+        "coffee": {"psnr_mean": 14.1051, "psnr_mu_mean": 16.93, "ssim_mean": 0.3859, "lpips_mean": 0.7669, "depth_l1_mean": 0.4039},
+        "kitchen": {"psnr_mean": 18.4594, "psnr_mu_mean": 18.74, "ssim_mean": 0.2594, "lpips_mean": 0.6555, "depth_l1_mean": 0.2809},
+        "nerdy_robot": {"psnr_mean": 16.1136, "psnr_mu_mean": 20.84, "ssim_mean": 0.5186, "lpips_mean": 0.5512, "depth_l1_mean": 0.1940},
+        "small_city": {"psnr_mean": 17.8786, "psnr_mu_mean": 21.74, "ssim_mean": 0.4689, "lpips_mean": 0.5642, "depth_l1_mean": 0.3060},
     },
 }
 
@@ -946,15 +1003,23 @@ def rend_per_scene_table_latex(results, scene_order, scene_labels, caption, labe
     method label spanning its metric rows via \\multirow. Best-3 per (metric,
     column) are highlighted, ranked separately for the LDR side (red shades) and
     the HDR side (green shades) -- not pooled together like ate_per_scene_table_
-    latex."""
+    latex. Droid-W is excluded from both the ranking pool and from ever being
+    colored itself (RESULTS_REND_PER_SCENE_UNRANKED_METHODS), same as in
+    ate_per_scene_table_latex."""
     MEAN_COL = "__mean__"
     columns = scene_order + [MEAN_COL]
 
     def raw_value(method, field, scene):
         if method in RESULTS_REND_PER_SCENE_EXTERNAL:
-            return RESULTS_REND_PER_SCENE_EXTERNAL[method].get(scene, {}).get(field)
-        key = RESULTS_TABLE_CONFIG_KEYS[method]
-        return results[key][scene][field]
+            val = RESULTS_REND_PER_SCENE_EXTERNAL[method].get(scene, {}).get(field)
+        else:
+            key = RESULTS_TABLE_CONFIG_KEYS[method]
+            val = results[key][scene][field]
+        # depth_l1_mean is stored in meters (own results and the external dict
+        # alike) -- convert to cm here, same as ate_mean in ate_per_scene_table_latex.
+        if field == "depth_l1_mean" and isinstance(val, (int, float)):
+            val = val * 100
+        return val
 
     def mean_value(method, field):
         vals = [raw_value(method, field, s) for s in scene_order]
@@ -967,9 +1032,10 @@ def rend_per_scene_table_latex(results, scene_order, scene_labels, caption, labe
     side_methods = {"ldr": RESULTS_REND_PER_SCENE_LDR_METHODS, "hdr": RESULTS_REND_PER_SCENE_HDR_METHODS}
     color_maps = {}  # (side, field, col) -> {value: color}
     for side, methods in side_methods.items():
+        rankable_methods = [m for m in methods if m not in RESULTS_REND_PER_SCENE_UNRANKED_METHODS]
         for field, lower_is_better in RESULTS_REND_PER_SCENE_LOWER_IS_BETTER.items():
             for col in columns:
-                vals_by_method = {m: value_for_column(m, field, col) for m in methods}
+                vals_by_method = {m: value_for_column(m, field, col) for m in rankable_methods}
                 color_maps[(side, field, col)] = _side_rank_color_map_by_value(
                     vals_by_method, lower_is_better, RANK_COLORS[side]
                 )
@@ -980,13 +1046,18 @@ def rend_per_scene_table_latex(results, scene_order, scene_labels, caption, labe
             return "-"
         if isinstance(val, str):
             return rf"\red{{{val}}}"
-        color = color_maps[(side, field, col)].get(val)
+        color = color_maps[(side, field, col)].get(val) if method not in RESULTS_REND_PER_SCENE_UNRANKED_METHODS else None
         text = f"{val:.{decimals}f}"
         return rf"\cellcolor[HTML]{{{color}}}{text}" if color else text
 
     def method_label(method):
-        cite_key = RESULTS_TABLE_CITE_KEYS.get(method)
-        return rf"{method} \cite{{{cite_key}}}" if cite_key else method
+        # "<Base>_HDR" external rows (RESULTS_REND_PER_SCENE_EXTERNAL) display as
+        # "<Base> (HDR)", reusing the base method's cite key, same as Vanilla
+        # HDR/Ours (HDR) already do for our own rows.
+        base = method[: -len("_HDR")] if method.endswith("_HDR") else method
+        display = f"{base} (HDR)" if method.endswith("_HDR") else method
+        cite_key = RESULTS_TABLE_CITE_KEYS.get(base)
+        return rf"{display} \cite{{{cite_key}}}" if cite_key else display
 
     header = " & ".join(scene_labels[s] for s in scene_order) + r" & \textbf{Mean}"
     n_cols = len(scene_order) + 3  # Method + Metric + scenes + Mean
@@ -1145,12 +1216,12 @@ RESULTS_PER_MODEL_EXTERNAL = {
         "label": r"SplaTAM \cite{splatam}",
         "ate_fail": 3,
         "ldr": {"ate_cm": "89.29", "psnr": "19.15", "ssim": "0.708", "lpips": "0.404"},
-        "hdr": {"ate_cm": "54.26", "psnr": "16.76", "ssim": "0.581", "lpips": "0.5176", "psnr_mu": "19.12"},
+        "hdr": {"ate_cm": "54.26", "psnr": "16.76", "ssim": "0.581", "lpips": "0.518", "psnr_mu": "19.12"},
     },
     "Gaussian SLAM": {
         "label": r"Gaussian SLAM \cite{gaussianslam}",
         "ate_fail": 1,
-        "ldr": {"ate_cm": "86.93", "psnr": "21.44", "ssim": "0.791", "lpips": "0.400"},
+        "ldr": {"ate_cm": "86.94", "psnr": "21.86", "ssim": "0.803", "lpips": "0.384"},
         "hdr": {"ate_cm": "57.28", "psnr": "19.78", "ssim": "0.720", "lpips": "0.529", "psnr_mu": "20.68"},
     },
     "Droid-W": {
@@ -1523,7 +1594,7 @@ def main():
     with open(results_txt_path, "w") as f:
         f.write(results_table_latex(ablation_stats))
 
-    ate_per_scene_txt_path = os.path.join(out_dir, "table_results_ate_per_scene.txt")
+    ate_per_scene_txt_path = os.path.join(out_dir, "table_results_ate_across_models_per_scene.txt")
     with open(ate_per_scene_txt_path, "w") as f:
         f.write(ate_per_scene_table_latex(
             results, RESULTS_PER_SCENE_ORDER, scene_labels,
@@ -1537,12 +1608,12 @@ def main():
             "tab:results_ate_per_scene",
         ))
 
-    rend_per_scene_txt_path = os.path.join(out_dir, "table_results_rend_per_scene.txt")
+    rend_per_scene_txt_path = os.path.join(out_dir, "table_results_rend_across_models_per_scene.txt")
     with open(rend_per_scene_txt_path, "w") as f:
         f.write(rend_per_scene_table_latex(
             results, RESULTS_PER_SCENE_ORDER, scene_labels,
-            r"Rendering metrics (PSNR, SSIM, LPIPS, and $\mu$-PSNR for the HDR "
-            r"pipeline) per scene, averaged across runs only.",
+            r"Rendering metrics (PSNR, SSIM, LPIPS, Depth $L_1$ (cm), and $\mu$-PSNR "
+            r"for the HDR pipeline) per scene, averaged across runs only.",
             "tab:results_rend_per_scene",
         ))
 
