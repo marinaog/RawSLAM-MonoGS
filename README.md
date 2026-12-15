@@ -62,17 +62,21 @@ The whole pipeline, including the modified CUDA kernels, runs in a Docker contai
 The image is based on `nvidia/cuda:11.6.2-devel-ubuntu20.04` and creates the `MonoGS` conda environment
 from `environment.yml` (Python 3.7, PyTorch 1.12.1, CUDA 11.6).
 
-### Build the image
+### Get the image
 
-From the root of the repository:
+**Option A: download the prebuilt image** from [Docker Hub](https://hub.docker.com/r/marinaog/rawslam-monogs):
 
 ```bash
-docker build -t rawslam .
+docker pull marinaog/rawslam-monogs:3dv2027
 ```
 
-> **GPU architecture.** The `Dockerfile` sets `TORCH_CUDA_ARCH_LIST="7.5"` (Turing, e.g. RTX 20xx, Quadro RTX 5000, T4).
-> If you use a different GPU, change it before building, for example to `8.6` for RTX 30xx or `8.9` for RTX 40xx.
-> You can check yours with `nvidia-smi --query-gpu=compute_cap --format=csv`.
+**Option B: build it yourself** from the root of the repository:
+
+```bash
+docker build -t marinaog/rawslam-monogs:3dv2027 .
+```
+
+Both give the same image, so the rest of the instructions are the same.
 
 ### Start a container
 
@@ -81,12 +85,17 @@ The code is not copied into the image. Mount the repository as a volume so that 
 ```bash
 docker run --gpus all -it --rm \
   --ipc=host \
+  -e TORCH_CUDA_ARCH_LIST="7.5" \
   -v "$(pwd)":/workspace/MonoGS \
   -w /workspace/MonoGS \
-  rawslam
+  marinaog/rawslam-monogs:3dv2027
 ```
 
 `--ipc=host` gives PyTorch multiprocessing enough shared memory, because tracking and mapping run in separate processes.
+
+> **GPU architecture.** `TORCH_CUDA_ARCH_LIST` sets the GPU the CUDA extensions are compiled for in the next step.
+> `7.5` is for Turing GPUs (e.g. RTX 20xx, Quadro RTX 5000, T4). For other GPUs, change it, for example to `8.6` for RTX 30xx or `8.9` for RTX 40xx.
+> You can check yours with `nvidia-smi --query-gpu=compute_cap --format=csv`.
 
 ### Install the CUDA extensions (first time only)
 
