@@ -17,12 +17,12 @@
 
 <p align="center">
   <a href="https://marinaog.github.io/RawSLAM/">
-    <img src="https://raw.githubusercontent.com/marinaog/RawSLAM/main/docs/static/videos/christmas/readme_teaser.webp" alt="RawSLAM teaser: LDR vs HDR novel views of the christmas scene" width="100%">
+    <img src="https://raw.githubusercontent.com/marinaog/RawSLAM/main/docs/static/videos/christmas/readme_video.webp" alt="RawSLAM: novel views of the christmas scene from the MonoGS baseline and from RawSLAM on 8-bit LDR and 16-bit HDR input, with the exposure changed after capture" width="100%">
   </a>
 </p>
 <p align="center">
 This software implements the dense SLAM system presented in our paper <a href="https://arxiv.org/abs/2609.20589">RawSLAM: Online HDR Gaussian SLAM from Linear Radiance</a> in 3DV'27.
-The method demonstrates the first online Gaussian Splatting SLAM that tracks and maps directly on 16-bit linear HDR images (right), and it also supports standard 8-bit LDR inputs (left), where it improves tracking and rendering over the MonoGS baseline.
+The method demonstrates the first online Gaussian Splatting SLAM that tracks and maps directly on 16-bit linear HDR images, and it also supports standard 8-bit LDR inputs, where it improves tracking and rendering over the MonoGS baseline.
 </p>
 <br>
 
